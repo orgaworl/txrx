@@ -1,0 +1,460 @@
+//! Serial connection parameters, quick commands, and cross-platform JSON persistence.
+
+use crate::framing::FramingMode;
+use crate::protocol::{ChecksumAlgo, DisplayMode, LineEnding, TxMode};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+/// Common UART baud rates from 1200 bps up to 2 Mbps (including 74880 for ESP boot logs).
+pub const BAUD_RATE_PRESETS: [u32; 16] = [
+    1200, 2400, 4800, 9600, 14400, 19200, 38400, 57600, 74880, 115200, 230400, 460800, 921600,
+    1_000_000, 1_500_000, 2_000_000,
+];
+
+pub const MAX_TX_HISTORY: usize = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DataBitsSetting {
+    Five,
+    Six,
+    Seven,
+    #[default]
+    Eight,
+}
+
+impl DataBitsSetting {
+    pub const ALL: [Self; 4] = [Self::Five, Self::Six, Self::Seven, Self::Eight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Five => "5",
+            Self::Six => "6",
+            Self::Seven => "7",
+            Self::Eight => "8",
+        }
+    }
+
+    pub fn to_serialport(self) -> serialport::DataBits {
+        match self {
+            Self::Five => serialport::DataBits::Five,
+            Self::Six => serialport::DataBits::Six,
+            Self::Seven => serialport::DataBits::Seven,
+            Self::Eight => serialport::DataBits::Eight,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum StopBitsSetting {
+    #[default]
+    One,
+    Two,
+}
+
+impl StopBitsSetting {
+    pub const ALL: [Self; 2] = [Self::One, Self::Two];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::One => "1",
+            Self::Two => "2",
+        }
+    }
+
+    pub fn to_serialport(self) -> serialport::StopBits {
+        match self {
+            Self::One => serialport::StopBits::One,
+            Self::Two => serialport::StopBits::Two,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ParitySetting {
+    #[default]
+    None,
+    Odd,
+    Even,
+}
+
+impl ParitySetting {
+    pub const ALL: [Self; 3] = [Self::None, Self::Odd, Self::Even];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Odd => "Odd",
+            Self::Even => "Even",
+        }
+    }
+
+    pub fn short_code(self) -> char {
+        match self {
+            Self::None => 'N',
+            Self::Odd => 'O',
+            Self::Even => 'E',
+        }
+    }
+
+    pub fn to_serialport(self) -> serialport::Parity {
+        match self {
+            Self::None => serialport::Parity::None,
+            Self::Odd => serialport::Parity::Odd,
+            Self::Even => serialport::Parity::Even,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FlowControlSetting {
+    #[default]
+    None,
+    Software,
+    Hardware,
+}
+
+impl FlowControlSetting {
+    pub const ALL: [Self; 3] = [Self::None, Self::Software, Self::Hardware];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Software => "XON/XOFF",
+            Self::Hardware => "RTS/CTS",
+        }
+    }
+
+    pub fn to_serialport(self) -> serialport::FlowControl {
+        match self {
+            Self::None => serialport::FlowControl::None,
+            Self::Software => serialport::FlowControl::Software,
+            Self::Hardware => serialport::FlowControl::Hardware,
+        }
+    }
+}
+
+/// Color theme preference for the flat utilitarian UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Dark,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+/// Hardware UART configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SerialConfig {
+    pub port_name: String,
+    pub baud_rate: u32,
+    pub data_bits: DataBitsSetting,
+    pub stop_bits: StopBitsSetting,
+    pub parity: ParitySetting,
+    pub flow_control: FlowControlSetting,
+    pub dtr_on_open: bool,
+    pub rts_on_open: bool,
+    pub auto_reconnect: bool,
+}
+
+impl Default for SerialConfig {
+    fn default() -> Self {
+        Self {
+            port_name: String::new(),
+            baud_rate: 115_200,
+            data_bits: DataBitsSetting::Eight,
+            stop_bits: StopBitsSetting::One,
+            parity: ParitySetting::None,
+            flow_control: FlowControlSetting::None,
+            dtr_on_open: true,
+            rts_on_open: false,
+            auto_reconnect: true,
+        }
+    }
+}
+
+impl SerialConfig {
+    /// Returns standard shorthand notation such as `115200 8N1`.
+    pub fn summary_badge(&self) -> String {
+        format!(
+            "{} {}{}{}",
+            self.baud_rate,
+            self.data_bits.label(),
+            self.parity.short_code(),
+            self.stop_bits.label()
+        )
+    }
+}
+
+/// A reusable macro command slot in the quick-send panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickCommand {
+    pub name: String,
+    pub payload: String,
+    pub mode: TxMode,
+    pub line_ending: LineEnding,
+    pub checksum: ChecksumAlgo,
+}
+
+impl Default for QuickCommand {
+    fn default() -> Self {
+        Self {
+            name: "Command".to_string(),
+            payload: String::new(),
+            mode: TxMode::Ascii,
+            line_ending: LineEnding::CrLf,
+            checksum: ChecksumAlgo::None,
+        }
+    }
+}
+
+pub fn default_quick_commands() -> Vec<QuickCommand> {
+    vec![
+        QuickCommand {
+            name: "AT Probe".to_string(),
+            payload: "AT".to_string(),
+            mode: TxMode::Ascii,
+            line_ending: LineEnding::CrLf,
+            checksum: ChecksumAlgo::None,
+        },
+        QuickCommand {
+            name: "Firmware Info".to_string(),
+            payload: "AT+GMR".to_string(),
+            mode: TxMode::Ascii,
+            line_ending: LineEnding::CrLf,
+            checksum: ChecksumAlgo::None,
+        },
+        QuickCommand {
+            name: "Ping".to_string(),
+            payload: "PING".to_string(),
+            mode: TxMode::Ascii,
+            line_ending: LineEnding::CrLf,
+            checksum: ChecksumAlgo::None,
+        },
+        QuickCommand {
+            name: "Modbus Read Regs".to_string(),
+            payload: "01 03 00 00 00 02".to_string(),
+            mode: TxMode::Hex,
+            line_ending: LineEnding::None,
+            checksum: ChecksumAlgo::Crc16Modbus,
+        },
+        QuickCommand {
+            name: "Sync Header".to_string(),
+            payload: "AA 55 01 00".to_string(),
+            mode: TxMode::Hex,
+            line_ending: LineEnding::None,
+            checksum: ChecksumAlgo::Xor8,
+        },
+        QuickCommand {
+            name: "Soft Reboot".to_string(),
+            payload: "reboot".to_string(),
+            mode: TxMode::Ascii,
+            line_ending: LineEnding::Lf,
+            checksum: ChecksumAlgo::None,
+        },
+    ]
+}
+
+/// Complete persisted application state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    pub serial: SerialConfig,
+    pub display_mode: DisplayMode,
+    pub framing_mode: FramingMode,
+    pub show_timestamps: bool,
+    pub show_direction: bool,
+    pub show_control_tokens: bool,
+    pub auto_scroll: bool,
+    pub word_wrap: bool,
+    pub tx_mode: TxMode,
+    pub line_ending: LineEnding,
+    pub checksum: ChecksumAlgo,
+    pub unescape_ascii: bool,
+    pub periodic_interval_ms: u64,
+    pub file_chunk_size: usize,
+    pub file_chunk_delay_ms: u64,
+    pub theme: ThemeMode,
+    pub show_quick_panel: bool,
+    pub quick_commands: Vec<QuickCommand>,
+    pub tx_history: Vec<String>,
+}
+
+impl Default for WorkspaceConfig {
+    fn default() -> Self {
+        Self {
+            serial: SerialConfig::default(),
+            display_mode: DisplayMode::Ascii,
+            framing_mode: FramingMode::default(),
+            show_timestamps: true,
+            show_direction: true,
+            show_control_tokens: false,
+            auto_scroll: true,
+            word_wrap: true,
+            tx_mode: TxMode::Ascii,
+            line_ending: LineEnding::CrLf,
+            checksum: ChecksumAlgo::None,
+            unescape_ascii: false,
+            periodic_interval_ms: 1000,
+            file_chunk_size: 256,
+            file_chunk_delay_ms: 5,
+            theme: ThemeMode::Dark,
+            show_quick_panel: true,
+            quick_commands: default_quick_commands(),
+            tx_history: Vec::new(),
+        }
+    }
+}
+
+impl WorkspaceConfig {
+    /// Returns the OS-appropriate user configuration file path.
+    pub fn default_path() -> Option<PathBuf> {
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                return Some(
+                    PathBuf::from(appdata)
+                        .join("gpui-serial")
+                        .join("config.json"),
+                );
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(home) = std::env::var_os("HOME") {
+                return Some(
+                    PathBuf::from(home)
+                        .join("Library")
+                        .join("Application Support")
+                        .join("gpui-serial")
+                        .join("config.json"),
+                );
+            }
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+                return Some(PathBuf::from(xdg).join("gpui-serial").join("config.json"));
+            }
+            if let Some(home) = std::env::var_os("HOME") {
+                return Some(
+                    PathBuf::from(home)
+                        .join(".config")
+                        .join("gpui-serial")
+                        .join("config.json"),
+                );
+            }
+        }
+
+        None
+    }
+
+    pub fn load() -> Self {
+        let Some(path) = Self::default_path() else {
+            return Self::default();
+        };
+        Self::load_from(&path)
+    }
+
+    pub fn load_from(path: &std::path::Path) -> Self {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        cfg.sanitize();
+        cfg
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let Some(path) = Self::default_path() else {
+            return Ok(());
+        };
+        self.save_to(&path)
+    }
+
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self)?;
+        let tmp_path = path.with_extension("json.tmp");
+        fs::write(&tmp_path, json.as_bytes())?;
+        if fs::rename(&tmp_path, path).is_err() {
+            fs::write(path, json.as_bytes())?;
+            let _ = fs::remove_file(&tmp_path);
+        }
+        Ok(())
+    }
+
+    pub fn record_history(&mut self, item: &str) {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.tx_history.retain(|existing| existing != trimmed);
+        self.tx_history.insert(0, trimmed.to_string());
+        if self.tx_history.len() > MAX_TX_HISTORY {
+            self.tx_history.truncate(MAX_TX_HISTORY);
+        }
+    }
+
+    pub fn sanitize(&mut self) {
+        if self.serial.baud_rate == 0 || self.serial.baud_rate > 20_000_000 {
+            self.serial.baud_rate = 115_200;
+        }
+        self.periodic_interval_ms = self.periodic_interval_ms.clamp(10, 3_600_000);
+        self.file_chunk_size = self.file_chunk_size.clamp(16, 16_384);
+        self.file_chunk_delay_ms = self.file_chunk_delay_ms.min(5_000);
+        if self.tx_history.len() > MAX_TX_HISTORY {
+            self.tx_history.truncate(MAX_TX_HISTORY);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrips_and_sanitizes_config_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("config.json");
+
+        let mut cfg = WorkspaceConfig::default();
+        cfg.serial.port_name = "COM12".to_string();
+        cfg.serial.baud_rate = 921_600;
+        cfg.record_history("AT+GMR");
+        cfg.record_history("AT+RST");
+        cfg.record_history("AT+GMR"); // should deduplicate and move to front
+        cfg.save_to(&path).unwrap();
+
+        let loaded = WorkspaceConfig::load_from(&path);
+        assert_eq!(loaded.serial.port_name, "COM12");
+        assert_eq!(loaded.serial.baud_rate, 921_600);
+        assert_eq!(loaded.tx_history, vec!["AT+GMR", "AT+RST"]);
+
+        // Malformed JSON falls back cleanly without panicking
+        fs::write(&path, "{ invalid json").unwrap();
+        let fallback = WorkspaceConfig::load_from(&path);
+        assert_eq!(fallback.serial.baud_rate, 115_200);
+    }
+}
