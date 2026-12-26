@@ -1,6 +1,6 @@
 //! Stream packet framing and memory-bounded ring buffer for serial logs.
 
-use crate::protocol::{DisplayMode, format_bytes};
+use crate::protocol::{CharEncoding, DisplayMode, format_bytes_encoded};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -100,21 +100,47 @@ impl LogEntry {
     }
 
     pub fn render_body(&self, mode: DisplayMode, show_control_tokens: bool) -> String {
+        self.render_body_encoded(mode, CharEncoding::Utf8, show_control_tokens)
+    }
+
+    pub fn render_body_encoded(
+        &self,
+        mode: DisplayMode,
+        encoding: CharEncoding,
+        show_control_tokens: bool,
+    ) -> String {
         if let Some(note) = &self.note {
             if self.bytes.is_empty() {
                 return note.clone();
             }
             return format!(
                 "{note} ({})",
-                format_bytes(&self.bytes, mode, show_control_tokens)
+                format_bytes_encoded(&self.bytes, mode, encoding, show_control_tokens)
             );
         }
-        format_bytes(&self.bytes, mode, show_control_tokens)
+        format_bytes_encoded(&self.bytes, mode, encoding, show_control_tokens)
     }
 
     pub fn format_export_line(
         &self,
         mode: DisplayMode,
+        show_timestamps: bool,
+        show_direction: bool,
+        show_control_tokens: bool,
+    ) -> String {
+        self.format_export_line_encoded(
+            mode,
+            CharEncoding::Utf8,
+            show_timestamps,
+            show_direction,
+            show_control_tokens,
+        )
+    }
+
+    pub fn format_export_line_encoded(
+        &self,
+        mode: DisplayMode,
+        encoding: CharEncoding,
         show_timestamps: bool,
         show_direction: bool,
         show_control_tokens: bool,
@@ -129,7 +155,7 @@ impl LogEntry {
             line.push_str(self.kind.tag());
             line.push_str(": ");
         }
-        line.push_str(&self.render_body(mode, show_control_tokens));
+        line.push_str(&self.render_body_encoded(mode, encoding, show_control_tokens));
         line
     }
 }
@@ -395,10 +421,29 @@ impl LogBuffer {
         show_direction: bool,
         show_control_tokens: bool,
     ) -> String {
+        self.export_text_encoded(
+            mode,
+            CharEncoding::Utf8,
+            show_timestamps,
+            show_direction,
+            show_control_tokens,
+        )
+    }
+
+    /// Exports all retained log entries decoded with `encoding`.
+    pub fn export_text_encoded(
+        &self,
+        mode: DisplayMode,
+        encoding: CharEncoding,
+        show_timestamps: bool,
+        show_direction: bool,
+        show_control_tokens: bool,
+    ) -> String {
         let mut out = String::with_capacity(self.entries.len() * 48);
         for entry in &self.entries {
-            out.push_str(&entry.format_export_line(
+            out.push_str(&entry.format_export_line_encoded(
                 mode,
+                encoding,
                 show_timestamps,
                 show_direction,
                 show_control_tokens,

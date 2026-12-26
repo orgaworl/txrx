@@ -294,36 +294,61 @@ impl VirtualLoopbackEndpoint {
     }
 
     fn process_written_bytes(&mut self, data: &[u8]) {
-        // Check whether input looks like a complete ASCII AT/PING command; otherwise pure loopback echo.
-        for &b in data {
-            self.line_accumulator.push(b);
-            if self.line_accumulator.len() > 256 {
-                self.rx_queue.extend(self.line_accumulator.drain(..));
-            } else if b == b'\n' {
-                let cmd_line = String::from_utf8_lossy(&self.line_accumulator);
-                let trimmed = cmd_line.trim();
-                let response: Option<&[u8]> = if trimmed.eq_ignore_ascii_case("AT") {
-                    Some(b"OK\r\n")
-                } else if trimmed.eq_ignore_ascii_case("AT+GMR") {
-                    Some(b"GPUI-SERIAL VIRTUAL UART v0.1.0\r\nOK\r\n")
-                } else if trimmed.eq_ignore_ascii_case("PING") {
-                    Some(b"PONG\r\n")
-                } else {
-                    None
-                };
+        // Fast path: single-write complete ASCII command frame (e.g. Direct Mode "AT\r\n")
+        if self.line_accumulator.is_empty()
+            && data.ends_with(b"\n")
+            && let Ok(s) = std::str::from_utf8(data)
+            && let Some(resp) = Self::match_virtual_command(s.trim())
+        {
+            self.rx_queue.extend(resp);
+            return;
+        }
 
-                if let Some(resp) = response {
+        // Character-by-character path: supports interactive Terminal Mode typing + binary loopback
+        for &b in data {
+            match b {
+                0x08 | 0x7f => {
+                    self.line_accumulator.pop();
+                    self.rx_queue.extend(b"\x08 \x08");
+                }
+                b'\r' => {
+                    self.rx_queue.push_back(b'\r');
+                }
+                b'\n' => {
+                    self.rx_queue.push_back(b'\n');
+                    if let Ok(s) = std::str::from_utf8(&self.line_accumulator) {
+                        let trimmed = s.trim();
+                        if let Some(resp) = Self::match_virtual_command(trimmed) {
+                            self.rx_queue.extend(resp);
+                        }
+                    }
                     self.line_accumulator.clear();
-                    self.rx_queue.extend(resp);
-                } else {
-                    self.rx_queue.extend(self.line_accumulator.drain(..));
+                }
+                byte => {
+                    self.rx_queue.push_back(byte);
+                    if byte.is_ascii_graphic() || byte == b' ' {
+                        if self.line_accumulator.len() < 256 {
+                            self.line_accumulator.push(byte);
+                        }
+                    } else {
+                        self.line_accumulator.clear();
+                    }
                 }
             }
         }
+    }
 
-        // Flush immediately if binary/no-newline data was sent.
-        if !self.line_accumulator.is_empty() {
-            self.rx_queue.extend(self.line_accumulator.drain(..));
+    fn match_virtual_command(trimmed: &str) -> Option<&'static [u8]> {
+        if trimmed.eq_ignore_ascii_case("AT") {
+            Some(b"OK\r\n")
+        } else if trimmed.eq_ignore_ascii_case("AT+GMR") {
+            Some(b"GPUI-SERIAL VIRTUAL UART v0.1.0\r\nOK\r\n")
+        } else if trimmed.eq_ignore_ascii_case("PING") {
+            Some(b"PONG\r\n")
+        } else if trimmed.eq_ignore_ascii_case("HELP") {
+            Some(b"Commands: AT, AT+GMR, PING, HELP\r\n")
+        } else {
+            None
         }
     }
 }

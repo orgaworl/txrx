@@ -1,37 +1,43 @@
-//! Main GPUI application workspace view for `gpui-serial`.
+//! Ultra-compact, daylight-first GPUI workspace supporting Direct Send Mode and interactive Terminal Mode,
+//! runtime Chinese/English switching, Light/Dark monochrome themes, and 10 character encodings.
 
 use crate::config::{
     BAUD_RATE_PRESETS, DataBitsSetting, FlowControlSetting, ParitySetting, QuickCommand,
-    StopBitsSetting, WorkspaceConfig,
+    StopBitsSetting, WorkMode, WorkspaceConfig,
 };
 use crate::framing::{EntryKind, FrameAccumulator, FramingMode, LogBuffer, LogEntry};
+use crate::i18n::I18n;
 use crate::protocol::{
-    ChecksumAlgo, DisplayMode, LineEnding, TxMode, build_tx_payload, format_ascii_clean,
-    format_hex_upper, format_rate,
+    CharEncoding, ChecksumAlgo, DisplayMode, LineEnding, TxMode, build_tx_payload_encoded,
+    encode_text_with_encoding, format_hex_upper, format_rate, format_text_encoded,
 };
 use crate::serial::{
     IoCommand, IoEvent, ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT,
     discover_ports,
 };
+use crate::terminal::TerminalScreen;
 use crate::text_input::{FlatTextInput, TextInputEvent, platform_mono_font};
 use crate::theme::Palette;
 use crate::ui_widgets::{
-    ButtonVariant, DisplayRow, build_display_rows_for_entry, flat_button, floating_menu,
-    section_title, signal_pill,
+    ButtonVariant, DisplayRow, build_display_rows_encoded, flat_button, floating_menu,
+    segmented_item, segmented_track, signal_pill,
 };
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, MouseButton, ParentElement, PathPromptOptions, Render, ScrollStrategy,
-    StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, Window,
-    actions, div, prelude::*, px, uniform_list,
+    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
+    InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton, ParentElement,
+    PathPromptOptions, Pixels, Point, Render, ScrollStrategy, StatefulInteractiveElement, Style,
+    Styled, Subscription, Task, UTF16Selection, UniformListScrollHandle, Window, actions, div,
+    prelude::*, px, size, uniform_list,
 };
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const MAX_PAUSED_QUEUE: usize = 5_000;
-const MAX_SEND_FILE_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB safety cap
-const WRAP_COLUMN_WIDTH: usize = 92;
+const MAX_SEND_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const WRAP_COLUMN_WIDTH: usize = 96;
 
 actions!(
     serial_workspace,
@@ -44,8 +50,28 @@ actions!(
         RefreshPortList,
         ExportTextLog,
         ToggleThemeMode,
+        ToggleLanguage,
+        SwitchWorkMode,
         CloseActiveMenu,
         QuitApp,
+    ]
+);
+
+actions!(
+    terminal_capture,
+    [
+        TermEnter,
+        TermBackspace,
+        TermTab,
+        TermUp,
+        TermDown,
+        TermLeft,
+        TermRight,
+        TermCtrlC,
+        TermCtrlD,
+        TermCtrlZ,
+        TermPaste,
+        TermCopyAll,
     ]
 );
 
@@ -60,6 +86,7 @@ pub fn bind_workspace_keys(cx: &mut App) {
         KeyBinding::new("cmd-l", FocusTxInput, Some("SerialWorkspace")),
         KeyBinding::new("cmd-r", RefreshPortList, Some("SerialWorkspace")),
         KeyBinding::new("cmd-s", ExportTextLog, Some("SerialWorkspace")),
+        KeyBinding::new("cmd-t", SwitchWorkMode, Some("SerialWorkspace")),
         KeyBinding::new("cmd-q", QuitApp, None),
         // Windows & Linux shortcuts
         KeyBinding::new("ctrl-enter", TransmitNow, Some("SerialWorkspace")),
@@ -69,8 +96,262 @@ pub fn bind_workspace_keys(cx: &mut App) {
         KeyBinding::new("ctrl-l", FocusTxInput, Some("SerialWorkspace")),
         KeyBinding::new("ctrl-r", RefreshPortList, Some("SerialWorkspace")),
         KeyBinding::new("ctrl-s", ExportTextLog, Some("SerialWorkspace")),
+        KeyBinding::new("ctrl-t", SwitchWorkMode, Some("SerialWorkspace")),
         KeyBinding::new("ctrl-q", QuitApp, None),
+        // Interactive Terminal Mode keystrokes
+        KeyBinding::new("enter", TermEnter, Some("TerminalCapture")),
+        KeyBinding::new("backspace", TermBackspace, Some("TerminalCapture")),
+        KeyBinding::new("delete", TermBackspace, Some("TerminalCapture")),
+        KeyBinding::new("tab", TermTab, Some("TerminalCapture")),
+        KeyBinding::new("up", TermUp, Some("TerminalCapture")),
+        KeyBinding::new("down", TermDown, Some("TerminalCapture")),
+        KeyBinding::new("left", TermLeft, Some("TerminalCapture")),
+        KeyBinding::new("right", TermRight, Some("TerminalCapture")),
+        KeyBinding::new("ctrl-c", TermCtrlC, Some("TerminalCapture")),
+        KeyBinding::new("ctrl-d", TermCtrlD, Some("TerminalCapture")),
+        KeyBinding::new("ctrl-z", TermCtrlZ, Some("TerminalCapture")),
+        KeyBinding::new("cmd-v", TermPaste, Some("TerminalCapture")),
+        KeyBinding::new("ctrl-v", TermPaste, Some("TerminalCapture")),
+        KeyBinding::new("ctrl-shift-v", TermPaste, Some("TerminalCapture")),
+        KeyBinding::new("cmd-c", TermCopyAll, Some("TerminalCapture")),
+        KeyBinding::new("ctrl-shift-c", TermCopyAll, Some("TerminalCapture")),
     ]);
+}
+
+/// Hidden IME/keyboard capture entity powering real-time keystroke transmission in Terminal Mode.
+#[derive(Debug, Clone)]
+pub enum TerminalInputEvent {
+    SendText(String),
+    SendRaw(&'static [u8]),
+    SendEnter,
+    CopyTranscript,
+}
+
+pub struct TerminalInputCapture {
+    focus_handle: FocusHandle,
+    marked_text: String,
+}
+
+impl EventEmitter<TerminalInputEvent> for TerminalInputCapture {}
+
+impl Focusable for TerminalInputCapture {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl TerminalInputCapture {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            marked_text: String::new(),
+        }
+    }
+}
+
+impl EntityInputHandler for TerminalInputCapture {
+    fn text_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        actual_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let len = self.marked_text.encode_utf16().count();
+        actual_range.replace(0..len);
+        Some(self.marked_text.clone())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let len = self.marked_text.encode_utf16().count();
+        Some(UTF16Selection {
+            range: len..len,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        if self.marked_text.is_empty() {
+            None
+        } else {
+            Some(0..self.marked_text.encode_utf16().count())
+        }
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.marked_text.clear();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked_text.clear();
+        if !new_text.is_empty() {
+            cx.emit(TerminalInputEvent::SendText(new_text.to_string()));
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _new_selected_range_utf16: Option<Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked_text = new_text.to_string();
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(Bounds::new(bounds.origin, size(px(2.), px(16.))))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(0)
+    }
+}
+
+struct TerminalInputHook {
+    capture: Entity<TerminalInputCapture>,
+}
+
+impl IntoElement for TerminalInputHook {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TerminalInputHook {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = px(1.).into();
+        style.size.height = px(1.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus_handle = self.capture.read(cx).focus_handle.clone();
+        window.handle_input(
+            &focus_handle,
+            ElementInputHandler::new(bounds, self.capture.clone()),
+            cx,
+        );
+    }
+}
+
+impl Render for TerminalInputCapture {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .key_context("TerminalCapture")
+            .track_focus(&self.focus_handle)
+            .size(px(1.))
+            .on_action(cx.listener(|_, _: &TermEnter, _, cx| {
+                cx.emit(TerminalInputEvent::SendEnter);
+            }))
+            .on_action(cx.listener(|_, _: &TermBackspace, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(&[0x08]));
+            }))
+            .on_action(cx.listener(|_, _: &TermTab, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(b"\t"));
+            }))
+            .on_action(cx.listener(|_, _: &TermUp, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(b"\x1b[A"));
+            }))
+            .on_action(cx.listener(|_, _: &TermDown, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(b"\x1b[B"));
+            }))
+            .on_action(cx.listener(|_, _: &TermLeft, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(b"\x1b[D"));
+            }))
+            .on_action(cx.listener(|_, _: &TermRight, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(b"\x1b[C"));
+            }))
+            .on_action(cx.listener(|_, _: &TermCtrlC, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(&[0x03]));
+            }))
+            .on_action(cx.listener(|_, _: &TermCtrlD, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(&[0x04]));
+            }))
+            .on_action(cx.listener(|_, _: &TermCtrlZ, _, cx| {
+                cx.emit(TerminalInputEvent::SendRaw(&[0x1a]));
+            }))
+            .on_action(cx.listener(|_, _: &TermPaste, _, cx| {
+                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text())
+                    && !text.is_empty()
+                {
+                    cx.emit(TerminalInputEvent::SendText(text));
+                }
+            }))
+            .on_action(cx.listener(|_, _: &TermCopyAll, _, cx| {
+                cx.emit(TerminalInputEvent::CopyTranscript);
+            }))
+            .child(TerminalInputHook {
+                capture: cx.entity(),
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,10 +380,13 @@ pub enum ActiveMenu {
     None,
     Port,
     Baud,
+    SerialParams,
+    Encoding,
     Framing,
+    Save,
+    LineEnding,
     Checksum,
     History,
-    Save,
 }
 
 #[derive(Debug, Clone)]
@@ -119,23 +403,29 @@ pub struct SerialWorkspace {
     pub connection: ConnectionState,
     pub active_menu: ActiveMenu,
 
-    // Live hardware pin levels
+    // Hardware pin levels
     pub dtr_level: bool,
     pub rts_level: bool,
     pub modem_lines: ModemLines,
 
-    // Framing, ring buffer & display cache
+    // Direct Mode framing + ring buffer + display cache
     pub accumulator: FrameAccumulator,
     pub log_buffer: LogBuffer,
     pub paused: bool,
     pub paused_queue: VecDeque<LogEntry>,
+    pub paused_terminal_bytes: Vec<u8>,
     pub filter_query: String,
     pub display_rows: Vec<DisplayRow>,
     pub display_dirty: bool,
     pub selected_entry_id: Option<u64>,
     pub log_scroll: UniformListScrollHandle,
 
-    // Throughput meters
+    // Interactive Terminal Mode screen buffer
+    pub terminal_screen: TerminalScreen,
+    pub terminal_scroll: UniformListScrollHandle,
+    pub terminal_capture: Entity<TerminalInputCapture>,
+
+    // Live throughput meters
     last_rate_sample: Instant,
     last_rx_bytes_sample: u64,
     last_tx_bytes_sample: u64,
@@ -196,6 +486,7 @@ impl SerialWorkspace {
     ) -> Self {
         config.sanitize();
         let palette = Palette::for_theme(config.theme);
+        let t = I18n::new(config.lang);
         let ports = discover_ports();
 
         if config.serial.port_name.is_empty()
@@ -211,18 +502,19 @@ impl SerialWorkspace {
         let port_str = config.serial.port_name.clone();
         let baud_str = config.serial.baud_rate.to_string();
         let periodic_str = config.periodic_interval_ms.to_string();
-        let tx_placeholder = Self::tx_placeholder_for(config.tx_mode);
+        let tx_placeholder = Self::tx_placeholder_for(config.tx_mode, t);
 
         let port_input =
-            cx.new(|cx| FlatTextInput::new(cx, "Port path or COMx", port_str, true, palette));
-        let baud_input = cx.new(|cx| FlatTextInput::new(cx, "Baud rate", baud_str, true, palette));
+            cx.new(|cx| FlatTextInput::new(cx, t.port_placeholder(), port_str, true, palette));
+        let baud_input =
+            cx.new(|cx| FlatTextInput::new(cx, t.baud_placeholder(), baud_str, true, palette));
         let filter_input =
-            cx.new(|cx| FlatTextInput::new(cx, "Filter frames...", "", false, palette));
+            cx.new(|cx| FlatTextInput::new(cx, t.filter_placeholder(), "", false, palette));
         let tx_input = cx.new(|cx| FlatTextInput::new(cx, tx_placeholder, "", true, palette));
         let periodic_input = cx.new(|cx| FlatTextInput::new(cx, "ms", periodic_str, true, palette));
-        let quick_name_input =
-            cx.new(|cx| FlatTextInput::new(cx, "Command label", "", false, palette));
+        let quick_name_input = cx.new(|cx| FlatTextInput::new(cx, "Name", "", false, palette));
         let quick_payload_input = cx.new(|cx| FlatTextInput::new(cx, "Payload", "", true, palette));
+        let terminal_capture = cx.new(TerminalInputCapture::new);
 
         let mut subscriptions = Vec::new();
 
@@ -247,9 +539,12 @@ impl SerialWorkspace {
                         && (50..=20_000_000).contains(&rate)
                     {
                         this.config.serial.baud_rate = rate;
+                        this.baud_input.update(cx, |i, cx| i.set_invalid(false, cx));
                         this.persist_config();
-                        cx.notify();
+                    } else {
+                        this.baud_input.update(cx, |i, cx| i.set_invalid(true, cx));
                     }
+                    cx.notify();
                 }
             }),
         );
@@ -272,8 +567,9 @@ impl SerialWorkspace {
 
         subscriptions.push(
             cx.subscribe(&tx_input, |this, _, ev: &TextInputEvent, cx| match ev {
-                TextInputEvent::Changed(_) => {
+                TextInputEvent::Changed(txt) => {
                     this.history_cursor = None;
+                    this.sync_tx_validation_border(txt, cx);
                     cx.notify();
                 }
                 TextInputEvent::Submitted(_) => {
@@ -294,14 +590,20 @@ impl SerialWorkspace {
 
         subscriptions.push(
             cx.subscribe(&periodic_input, |this, _, ev: &TextInputEvent, cx| {
-                if let TextInputEvent::Changed(text) | TextInputEvent::Submitted(text) = ev
-                    && let Ok(ms) = text.trim().parse::<u64>()
-                    && (10..=3_600_000).contains(&ms)
-                {
-                    this.config.periodic_interval_ms = ms;
-                    this.persist_config();
-                    if this.periodic_active {
-                        this.restart_periodic_timer(cx);
+                if let TextInputEvent::Changed(text) | TextInputEvent::Submitted(text) = ev {
+                    if let Ok(ms) = text.trim().parse::<u64>()
+                        && (10..=3_600_000).contains(&ms)
+                    {
+                        this.config.periodic_interval_ms = ms;
+                        this.periodic_input
+                            .update(cx, |i, cx| i.set_invalid(false, cx));
+                        this.persist_config();
+                        if this.periodic_active {
+                            this.restart_periodic_timer(cx);
+                        }
+                    } else {
+                        this.periodic_input
+                            .update(cx, |i, cx| i.set_invalid(true, cx));
                     }
                     cx.notify();
                 }
@@ -335,6 +637,29 @@ impl SerialWorkspace {
             },
         ));
 
+        subscriptions.push(cx.subscribe(
+            &terminal_capture,
+            |this, _, ev: &TerminalInputEvent, cx| match ev {
+                TerminalInputEvent::SendText(txt) => {
+                    this.send_terminal_live_text(txt, cx);
+                }
+                TerminalInputEvent::SendRaw(raw) => {
+                    this.send_terminal_raw_bytes(raw, cx);
+                }
+                TerminalInputEvent::SendEnter => {
+                    let eol = if this.config.line_ending == LineEnding::None {
+                        &b"\r"[..]
+                    } else {
+                        this.config.line_ending.bytes()
+                    };
+                    this.send_terminal_raw_bytes(eol, cx);
+                }
+                TerminalInputEvent::CopyTranscript => {
+                    this.copy_all_logs(cx);
+                }
+            },
+        ));
+
         let ticker_task = if spawn_ticker {
             Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -358,6 +683,7 @@ impl SerialWorkspace {
         let dtr = config.serial.dtr_on_open;
         let rts = config.serial.rts_on_open;
         let framing = config.framing_mode;
+        let ready_msg = t.ready().to_string();
 
         Self {
             focus_handle: cx.focus_handle(),
@@ -372,17 +698,21 @@ impl SerialWorkspace {
             log_buffer: LogBuffer::default(),
             paused: false,
             paused_queue: VecDeque::new(),
+            paused_terminal_bytes: Vec::new(),
             filter_query: String::new(),
             display_rows: Vec::new(),
             display_dirty: false,
             selected_entry_id: None,
             log_scroll: UniformListScrollHandle::new(),
+            terminal_screen: TerminalScreen::default(),
+            terminal_scroll: UniformListScrollHandle::new(),
+            terminal_capture,
             last_rate_sample: Instant::now(),
             last_rx_bytes_sample: 0,
             last_tx_bytes_sample: 0,
             rx_rate_bps: 0.0,
             tx_rate_bps: 0.0,
-            status_message: "Ready. Select a serial port and click Open Port.".to_string(),
+            status_message: ready_msg,
             status_is_error: false,
             periodic_active: false,
             file_transfer: None,
@@ -405,10 +735,14 @@ impl SerialWorkspace {
         }
     }
 
-    fn tx_placeholder_for(mode: TxMode) -> &'static str {
+    pub fn i18n(&self) -> I18n {
+        I18n::new(self.config.lang)
+    }
+
+    fn tx_placeholder_for(mode: TxMode, t: I18n) -> &'static str {
         match mode {
-            TxMode::Ascii => "Enter ASCII payload (Enter to send, Up/Down for history)...",
-            TxMode::Hex => "Enter HEX bytes, e.g. 01 03 00 00 00 02 (Enter to send)...",
+            TxMode::Ascii => t.tx_ascii_placeholder(),
+            TxMode::Hex => t.tx_hex_placeholder(),
         }
     }
 
@@ -427,23 +761,108 @@ impl SerialWorkspace {
         self.status_is_error = is_error;
     }
 
+    fn sync_tx_validation_border(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let invalid = !raw.is_empty()
+            && build_tx_payload_encoded(
+                raw,
+                self.config.tx_mode,
+                self.config.encoding,
+                self.config.line_ending,
+                self.config.checksum,
+                self.config.unescape_ascii,
+            )
+            .is_err();
+        self.tx_input.update(cx, |i, cx| i.set_invalid(invalid, cx));
+    }
+
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
         self.config.theme = self.config.theme.toggle();
         let palette = self.palette();
-        self.port_input
-            .update(cx, |i, cx| i.set_palette(palette, cx));
-        self.baud_input
-            .update(cx, |i, cx| i.set_palette(palette, cx));
-        self.filter_input
-            .update(cx, |i, cx| i.set_palette(palette, cx));
-        self.tx_input.update(cx, |i, cx| i.set_palette(palette, cx));
-        self.periodic_input
-            .update(cx, |i, cx| i.set_palette(palette, cx));
-        self.quick_name_input
-            .update(cx, |i, cx| i.set_palette(palette, cx));
-        self.quick_payload_input
-            .update(cx, |i, cx| i.set_palette(palette, cx));
+        for input in [
+            &self.port_input,
+            &self.baud_input,
+            &self.filter_input,
+            &self.tx_input,
+            &self.periodic_input,
+            &self.quick_name_input,
+            &self.quick_payload_input,
+        ] {
+            input.update(cx, |i, cx| i.set_palette(palette, cx));
+        }
         self.persist_config();
+        cx.notify();
+    }
+
+    pub fn toggle_language(&mut self, cx: &mut Context<Self>) {
+        self.config.lang = self.config.lang.toggle();
+        let t = self.i18n();
+        let tx_ph = Self::tx_placeholder_for(self.config.tx_mode, t);
+        self.port_input
+            .update(cx, |i, cx| i.set_placeholder(t.port_placeholder(), cx));
+        self.baud_input
+            .update(cx, |i, cx| i.set_placeholder(t.baud_placeholder(), cx));
+        self.filter_input
+            .update(cx, |i, cx| i.set_placeholder(t.filter_placeholder(), cx));
+        self.tx_input
+            .update(cx, |i, cx| i.set_placeholder(tx_ph, cx));
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub fn set_work_mode(&mut self, mode: WorkMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.work_mode != mode {
+            self.config.work_mode = mode;
+            self.persist_config();
+        }
+        if mode == WorkMode::Terminal {
+            window.focus(&self.terminal_capture.focus_handle(cx));
+        } else {
+            window.focus(&self.tx_input.focus_handle(cx));
+        }
+        cx.notify();
+    }
+
+    pub fn set_encoding(&mut self, encoding: CharEncoding, cx: &mut Context<Self>) {
+        self.config.encoding = encoding;
+        self.active_menu = ActiveMenu::None;
+        self.display_dirty = true;
+        self.rebuild_display_rows_if_needed();
+        let raw_tx = self.tx_input.read(cx).text().to_string();
+        self.sync_tx_validation_border(&raw_tx, cx);
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub fn send_terminal_live_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.connection.is_open() {
+            self.set_status("Port closed.", true);
+            cx.notify();
+            return;
+        }
+        match encode_text_with_encoding(text, self.config.encoding) {
+            Ok(bytes) if !bytes.is_empty() => {
+                if let Some(session) = &self.session {
+                    session.send_command(IoCommand::Write { bytes, note: None });
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                self.set_status(format!("{err}"), true);
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn send_terminal_raw_bytes(&mut self, raw: &[u8], cx: &mut Context<Self>) {
+        if !self.connection.is_open() || raw.is_empty() {
+            return;
+        }
+        if let Some(session) = &self.session {
+            session.send_command(IoCommand::Write {
+                bytes: raw.to_vec(),
+                note: None,
+            });
+        }
         cx.notify();
     }
 
@@ -461,10 +880,7 @@ impl SerialWorkspace {
             self.config.serial.port_name = name.clone();
             self.port_input.update(cx, |i, cx| i.set_text(name, cx));
         }
-        self.set_status(
-            format!("Detected {hw_count} hardware port(s) (+1 virtual loopback)."),
-            false,
-        );
+        self.set_status(format!("Ports: {hw_count} (+1 virtual)"), false);
         cx.notify();
     }
 
@@ -478,15 +894,16 @@ impl SerialWorkspace {
 
     pub fn connect_port(&mut self, cx: &mut Context<Self>) {
         self.active_menu = ActiveMenu::None;
-        // Validate baud input box before connecting
         let baud_txt = self.baud_input.read(cx).text().trim().to_string();
         match baud_txt.parse::<u32>() {
             Ok(rate) if (50..=20_000_000).contains(&rate) => {
                 self.config.serial.baud_rate = rate;
+                self.baud_input.update(cx, |i, cx| i.set_invalid(false, cx));
             }
             _ => {
+                self.baud_input.update(cx, |i, cx| i.set_invalid(true, cx));
                 self.set_status(
-                    format!("Invalid baud rate '{baud_txt}'. Enter 50..20000000."),
+                    format!("Invalid baud rate '{baud_txt}' (50..20000000)"),
                     true,
                 );
                 cx.notify();
@@ -499,7 +916,7 @@ impl SerialWorkspace {
             self.config.serial.port_name = port_txt;
         }
         if self.config.serial.port_name.trim().is_empty() {
-            self.set_status("Select or enter a serial port first.", true);
+            self.set_status("No serial port selected.", true);
             cx.notify();
             return;
         }
@@ -551,7 +968,7 @@ impl SerialWorkspace {
             self.record_system_entry(msg.clone());
             self.set_status(msg, false);
         } else {
-            self.set_status("Disconnected.", false);
+            self.set_status("Offline", false);
         }
         cx.notify();
     }
@@ -581,9 +998,19 @@ impl SerialWorkspace {
                 self.stop_periodic_send();
                 self.connection = ConnectionState::Disconnected;
                 self.record_system_entry(error.clone());
-                self.set_status(format!("Open failed ({port_name}): {error}"), true);
+                self.set_status(format!("{port_name}: {error}"), true);
             }
             IoEvent::Rx { bytes, timestamp } => {
+                if self.paused {
+                    if self.paused_terminal_bytes.len() < 1024 * 1024 {
+                        self.paused_terminal_bytes.extend_from_slice(&bytes);
+                    }
+                } else {
+                    self.terminal_screen
+                        .feed_bytes(&bytes, self.config.encoding);
+                    self.scroll_terminal_to_bottom();
+                }
+
                 let completed = self
                     .accumulator
                     .push_chunk(&bytes, timestamp, Instant::now());
@@ -596,7 +1023,11 @@ impl SerialWorkspace {
                 timestamp,
                 note,
             } => {
-                // Flush any half-open RX line before logging TX so causal ordering stays clear.
+                if self.config.terminal_local_echo && !bytes.is_empty() && !self.paused {
+                    self.terminal_screen
+                        .feed_bytes(&bytes, self.config.encoding);
+                    self.scroll_terminal_to_bottom();
+                }
                 self.flush_pending_rx_now();
                 self.ingest_entry_kind(EntryKind::Tx, timestamp, bytes, note);
             }
@@ -618,15 +1049,9 @@ impl SerialWorkspace {
             } => {
                 self.file_transfer = None;
                 if cancelled {
-                    self.set_status(
-                        format!("Cancelled file transfer '{file_name}' at {total_bytes} B."),
-                        true,
-                    );
+                    self.set_status(format!("Cancelled '{file_name}' ({total_bytes} B)"), true);
                 } else {
-                    self.set_status(
-                        format!("Finished transmitting '{file_name}' ({total_bytes} B)."),
-                        false,
-                    );
+                    self.set_status(format!("Sent '{file_name}' ({total_bytes} B)"), false);
                 }
             }
             IoEvent::ModemStatus(lines) => {
@@ -649,15 +1074,14 @@ impl SerialWorkspace {
 
                 if unexpected && self.config.serial.auto_reconnect {
                     let detail = reason.unwrap_or_else(|| "link lost".to_string());
-                    let msg =
-                        format!("{port_name} disconnected ({detail}); waiting to reconnect...");
+                    let msg = format!("{port_name} lost ({detail}), reconnecting...");
                     self.record_system_entry(msg.clone());
                     self.set_status(msg, true);
                     self.start_auto_reconnect(cx);
                 } else {
                     self.connection = ConnectionState::Disconnected;
                     if let Some(reason) = reason {
-                        let msg = format!("Disconnected from {port_name}: {reason}");
+                        let msg = format!("{port_name}: {reason}");
                         self.record_system_entry(msg.clone());
                         self.set_status(msg, unexpected);
                     }
@@ -665,6 +1089,16 @@ impl SerialWorkspace {
             }
         }
         cx.notify();
+    }
+
+    fn scroll_terminal_to_bottom(&mut self) {
+        if self.config.auto_scroll {
+            let count = self.terminal_screen.total_lines(true);
+            if count > 0 {
+                self.terminal_scroll
+                    .scroll_to_item(count - 1, ScrollStrategy::Bottom);
+            }
+        }
     }
 
     fn start_auto_reconnect(&mut self, cx: &mut Context<Self>) {
@@ -681,8 +1115,7 @@ impl SerialWorkspace {
                             return false;
                         }
                         ws.ports = discover_ports();
-                        let present = ws.ports.iter().any(|p| p.name == target_port);
-                        if present {
+                        if ws.ports.iter().any(|p| p.name == target_port) {
                             ws.connect_port(cx);
                             return false;
                         }
@@ -723,14 +1156,10 @@ impl SerialWorkspace {
             if (new_rx_rate - self.rx_rate_bps).abs() > 0.5
                 || (new_tx_rate - self.tx_rate_bps).abs() > 0.5
             {
-                self.rx_rate_bps = new_rx_rate;
-                self.tx_rate_bps = new_tx_rate;
                 dirty = true;
-            } else {
-                self.rx_rate_bps = new_rx_rate;
-                self.tx_rate_bps = new_tx_rate;
             }
-
+            self.rx_rate_bps = new_rx_rate;
+            self.tx_rate_bps = new_tx_rate;
             self.last_rx_bytes_sample = self.log_buffer.rx_bytes;
             self.last_tx_bytes_sample = self.log_buffer.tx_bytes;
             self.last_rate_sample = Instant::now();
@@ -771,7 +1200,6 @@ impl SerialWorkspace {
         note: Option<String>,
     ) {
         if self.paused {
-            // Advance live wire counters immediately so RX/TX rates remain accurate while paused.
             match kind {
                 EntryKind::Rx => self.log_buffer.record_wire_rx(bytes.len()),
                 EntryKind::Tx => self.log_buffer.record_wire_tx(bytes.len()),
@@ -812,17 +1240,29 @@ impl SerialWorkspace {
 
     pub fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.paused = !self.paused;
-        if !self.paused && !self.paused_queue.is_empty() {
-            let queued: Vec<LogEntry> = self.paused_queue.drain(..).collect();
-            for item in queued {
-                self.log_buffer
-                    .push_uncounted(item.kind, item.timestamp, item.bytes, item.note);
+        if !self.paused {
+            if !self.paused_terminal_bytes.is_empty() {
+                let pending = std::mem::take(&mut self.paused_terminal_bytes);
+                self.terminal_screen
+                    .feed_bytes(&pending, self.config.encoding);
+                self.scroll_terminal_to_bottom();
             }
-            self.display_dirty = true;
-            self.rebuild_display_rows_if_needed();
-            if self.config.auto_scroll && !self.display_rows.is_empty() {
-                self.log_scroll
-                    .scroll_to_item(self.display_rows.len() - 1, ScrollStrategy::Bottom);
+            if !self.paused_queue.is_empty() {
+                let queued: Vec<LogEntry> = self.paused_queue.drain(..).collect();
+                for item in queued {
+                    self.log_buffer.push_uncounted(
+                        item.kind,
+                        item.timestamp,
+                        item.bytes,
+                        item.note,
+                    );
+                }
+                self.display_dirty = true;
+                self.rebuild_display_rows_if_needed();
+                if self.config.auto_scroll && !self.display_rows.is_empty() {
+                    self.log_scroll
+                        .scroll_to_item(self.display_rows.len() - 1, ScrollStrategy::Bottom);
+                }
             }
         }
         cx.notify();
@@ -836,9 +1276,10 @@ impl SerialWorkspace {
         } else if let Some(last) = self.log_buffer.entries().back()
             && self.entry_matches_filter(last)
         {
-            let rows = build_display_rows_for_entry(
+            let rows = build_display_rows_encoded(
                 last,
                 self.config.display_mode,
+                self.config.encoding,
                 self.config.show_control_tokens,
                 self.config.word_wrap,
                 WRAP_COLUMN_WIDTH,
@@ -856,15 +1297,18 @@ impl SerialWorkspace {
         if self.filter_query.is_empty() {
             return true;
         }
-        let q = self.filter_query.to_ascii_lowercase();
+        let q = self.filter_query.to_lowercase();
         let body = entry
-            .render_body(self.config.display_mode, self.config.show_control_tokens)
-            .to_ascii_lowercase();
+            .render_body_encoded(
+                self.config.display_mode,
+                self.config.encoding,
+                self.config.show_control_tokens,
+            )
+            .to_lowercase();
         if body.contains(&q) {
             return true;
         }
-        let hex = format_hex_upper(&entry.bytes).to_ascii_lowercase();
-        hex.contains(&q)
+        format_hex_upper(&entry.bytes).to_lowercase().contains(&q)
     }
 
     pub fn rebuild_display_rows_if_needed(&mut self) {
@@ -874,9 +1318,10 @@ impl SerialWorkspace {
         self.display_rows.clear();
         for entry in self.log_buffer.entries() {
             if self.entry_matches_filter(entry) {
-                let rows = build_display_rows_for_entry(
+                let rows = build_display_rows_encoded(
                     entry,
                     self.config.display_mode,
+                    self.config.encoding,
                     self.config.show_control_tokens,
                     self.config.word_wrap,
                     WRAP_COLUMN_WIDTH,
@@ -890,11 +1335,12 @@ impl SerialWorkspace {
     pub fn clear_terminal(&mut self, cx: &mut Context<Self>) {
         self.accumulator.flush_all();
         self.log_buffer.clear_entries();
+        self.terminal_screen.clear();
         self.paused_queue.clear();
+        self.paused_terminal_bytes.clear();
         self.display_rows.clear();
         self.display_dirty = false;
         self.selected_entry_id = None;
-        self.set_status("Cleared terminal log.", false);
         cx.notify();
     }
 
@@ -931,9 +1377,9 @@ impl SerialWorkspace {
             && self.connection.is_open()
         {
             session.send_command(IoCommand::SendBreak);
-            self.set_status("Sent 50 ms UART BREAK signal.", false);
+            self.set_status("BREAK (50 ms)", false);
         } else {
-            self.set_status("Open a serial port before sending BREAK.", true);
+            self.set_status("Port closed.", true);
         }
         cx.notify();
     }
@@ -943,23 +1389,21 @@ impl SerialWorkspace {
         if raw.is_empty()
             && (self.config.tx_mode == TxMode::Hex || self.config.line_ending == LineEnding::None)
         {
-            self.set_status("Enter payload bytes before sending.", true);
+            self.set_status("Empty payload.", true);
             cx.notify();
             return;
         }
 
         if !self.connection.is_open() {
-            self.set_status(
-                "Port is closed. Open a serial port before transmitting.",
-                true,
-            );
+            self.set_status("Port closed.", true);
             cx.notify();
             return;
         }
 
-        match build_tx_payload(
+        match build_tx_payload_encoded(
             &raw,
             self.config.tx_mode,
+            self.config.encoding,
             self.config.line_ending,
             self.config.checksum,
             self.config.unescape_ascii,
@@ -975,10 +1419,12 @@ impl SerialWorkspace {
                         self.persist_config();
                     }
                     self.history_cursor = None;
+                    self.tx_input.update(cx, |i, cx| i.set_invalid(false, cx));
                 }
             }
             Err(err) => {
-                self.set_status(format!("TX validation error: {err}"), true);
+                self.tx_input.update(cx, |i, cx| i.set_invalid(true, cx));
+                self.set_status(format!("{err}"), true);
             }
         }
         cx.notify();
@@ -989,28 +1435,28 @@ impl SerialWorkspace {
             return;
         };
         if !self.connection.is_open() {
-            // Load into composer for convenience and inform user
             self.load_quick_into_composer(&cmd, cx);
-            self.set_status(
-                format!(
-                    "Loaded '{}' into composer (open port to transmit).",
-                    cmd.name
-                ),
-                true,
-            );
+            self.set_status(format!("Loaded '{}'", cmd.name), true);
             cx.notify();
             return;
         }
 
-        match build_tx_payload(&cmd.payload, cmd.mode, cmd.line_ending, cmd.checksum, false) {
+        match build_tx_payload_encoded(
+            &cmd.payload,
+            cmd.mode,
+            self.config.encoding,
+            cmd.line_ending,
+            cmd.checksum,
+            false,
+        ) {
             Ok(bytes) => {
                 if let Some(session) = &self.session {
                     session.send_command(IoCommand::Write { bytes, note: None });
-                    self.set_status(format!("Sent macro '{}'.", cmd.name), false);
+                    self.set_status(format!("Sent '{}'", cmd.name), false);
                 }
             }
             Err(err) => {
-                self.set_status(format!("Macro '{}' invalid: {err}", cmd.name), true);
+                self.set_status(format!("{}: {err}", cmd.name), true);
             }
         }
         cx.notify();
@@ -1020,11 +1466,12 @@ impl SerialWorkspace {
         self.config.tx_mode = cmd.mode;
         self.config.line_ending = cmd.line_ending;
         self.config.checksum = cmd.checksum;
-        let placeholder = Self::tx_placeholder_for(cmd.mode);
+        let placeholder = Self::tx_placeholder_for(cmd.mode, self.i18n());
         let payload = cmd.payload.clone();
         self.tx_input.update(cx, |i, cx| {
             i.set_placeholder(placeholder, cx);
             i.set_text(payload, cx);
+            i.set_invalid(false, cx);
         });
     }
 
@@ -1045,56 +1492,58 @@ impl SerialWorkspace {
             .and_then(|i| self.config.tx_history.get(i).cloned())
             .unwrap_or_default();
         self.tx_input.update(cx, |input, cx| {
-            input.set_text(text, cx);
+            input.set_text(text.clone(), cx);
         });
-        // Re-keep cursor since set_text emits Changed which clears history_cursor
-        self.history_cursor = next_idx;
+        self.sync_tx_validation_border(&text, cx);
         cx.notify();
     }
 
     pub fn toggle_periodic_send(&mut self, cx: &mut Context<Self>) {
         if self.periodic_active {
             self.stop_periodic_send();
-            self.set_status("Stopped periodic auto-send.", false);
+            self.set_status("Timer stopped.", false);
             cx.notify();
             return;
         }
 
         if !self.connection.is_open() {
-            self.set_status("Open a serial port before starting Auto-Send.", true);
+            self.set_status("Open port first.", true);
             cx.notify();
             return;
         }
 
         let raw = self.tx_input.read(cx).text().to_string();
-        if let Err(err) = build_tx_payload(
+        if raw.is_empty() {
+            self.set_status("Enter payload for timer.", true);
+            cx.notify();
+            return;
+        }
+        if let Err(err) = build_tx_payload_encoded(
             &raw,
             self.config.tx_mode,
+            self.config.encoding,
             self.config.line_ending,
             self.config.checksum,
             self.config.unescape_ascii,
         ) {
-            self.set_status(format!("Cannot start Auto-Send: {err}"), true);
-            cx.notify();
-            return;
-        }
-        if raw.is_empty() {
-            self.set_status("Enter a TX payload before starting Auto-Send.", true);
+            self.tx_input.update(cx, |i, cx| i.set_invalid(true, cx));
+            self.set_status(format!("{err}"), true);
             cx.notify();
             return;
         }
 
         let ms_txt = self.periodic_input.read(cx).text().trim().to_string();
         let Ok(ms) = ms_txt.parse::<u64>() else {
-            self.set_status("Invalid Auto-Send interval (enter 10..3600000 ms).", true);
+            self.periodic_input
+                .update(cx, |i, cx| i.set_invalid(true, cx));
+            self.set_status("Invalid interval (10..3600000 ms)", true);
             cx.notify();
             return;
         };
         if !(10..=3_600_000).contains(&ms) {
-            self.set_status(
-                "Auto-Send interval must be between 10 ms and 3600000 ms.",
-                true,
-            );
+            self.periodic_input
+                .update(cx, |i, cx| i.set_invalid(true, cx));
+            self.set_status("Interval must be 10..3600000 ms", true);
             cx.notify();
             return;
         }
@@ -1102,7 +1551,7 @@ impl SerialWorkspace {
         self.config.periodic_interval_ms = ms;
         self.periodic_active = true;
         self.restart_periodic_timer(cx);
-        self.set_status(format!("Auto-Send active (every {ms} ms)."), false);
+        self.set_status(format!("Loop: {ms} ms"), false);
         cx.notify();
     }
 
@@ -1136,7 +1585,7 @@ impl SerialWorkspace {
 
     pub fn prompt_and_send_file(&mut self, cx: &mut Context<Self>) {
         if !self.connection.is_open() {
-            self.set_status("Open a serial port before sending a file.", true);
+            self.set_status("Open port first.", true);
             cx.notify();
             return;
         }
@@ -1145,7 +1594,7 @@ impl SerialWorkspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Transmit File".into()),
+            prompt: Some("Send File".into()),
         });
 
         let chunk_size = self.config.file_chunk_size;
@@ -1165,14 +1614,14 @@ impl SerialWorkspace {
                     if meta.len() > MAX_SEND_FILE_BYTES {
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::InvalidInput,
-                            "File exceeds 32 MiB safety limit",
+                            "Exceeds 32 MiB limit",
                         ));
                     }
                     let data = std::fs::read(&path)?;
                     let name = path
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "payload.bin".to_string());
+                        .unwrap_or_else(|| "file.bin".to_string());
                     Ok((name, data))
                 })
                 .await;
@@ -1188,14 +1637,11 @@ impl SerialWorkspace {
                                 chunk_size,
                                 chunk_delay_ms,
                             });
-                            ws.set_status(
-                                format!("Streaming '{file_name}' ({len} bytes)..."),
-                                false,
-                            );
+                            ws.set_status(format!("Sending '{file_name}' ({len} B)..."), false);
                         }
                     }
                     Err(err) => {
-                        ws.set_status(format!("Failed to read file: {err}"), true);
+                        ws.set_status(format!("File error: {err}"), true);
                     }
                 }
                 cx.notify();
@@ -1214,8 +1660,13 @@ impl SerialWorkspace {
 
     pub fn prompt_save_log(&mut self, raw_binary: bool, cx: &mut Context<Self>) {
         self.active_menu = ActiveMenu::None;
-        if self.log_buffer.is_empty() {
-            self.set_status("Nothing to export (log buffer is empty).", true);
+        let is_empty = if self.config.work_mode == WorkMode::Terminal && !raw_binary {
+            self.terminal_screen.is_empty() && self.log_buffer.is_empty()
+        } else {
+            self.log_buffer.is_empty()
+        };
+        if is_empty {
+            self.set_status("Log is empty.", true);
             cx.notify();
             return;
         }
@@ -1229,10 +1680,13 @@ impl SerialWorkspace {
 
         let payload_bytes = if raw_binary {
             self.log_buffer.export_raw_rx()
+        } else if self.config.work_mode == WorkMode::Terminal && !self.terminal_screen.is_empty() {
+            self.terminal_screen.export_all_text().into_bytes()
         } else {
             self.log_buffer
-                .export_text(
+                .export_text_encoded(
                     self.config.display_mode,
+                    self.config.encoding,
                     self.config.show_timestamps,
                     self.config.show_direction,
                     self.config.show_control_tokens,
@@ -1252,10 +1706,8 @@ impl SerialWorkspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 match res {
-                    Ok(()) => {
-                        ws.set_status(format!("Saved {len} bytes to {}", dest.display()), false)
-                    }
-                    Err(err) => ws.set_status(format!("Export failed: {err}"), true),
+                    Ok(()) => ws.set_status(format!("Saved {len} B -> {}", dest.display()), false),
+                    Err(err) => ws.set_status(format!("Save failed: {err}"), true),
                 }
                 cx.notify();
             });
@@ -1264,29 +1716,33 @@ impl SerialWorkspace {
     }
 
     pub fn copy_all_logs(&mut self, cx: &mut Context<Self>) {
-        if self.log_buffer.is_empty() {
-            self.set_status("Log is empty.", true);
-            cx.notify();
-            return;
-        }
-        let text = self.log_buffer.export_text(
-            self.config.display_mode,
-            self.config.show_timestamps,
-            self.config.show_direction,
-            self.config.show_control_tokens,
-        );
-        let count = self.log_buffer.len();
+        let text =
+            if self.config.work_mode == WorkMode::Terminal && !self.terminal_screen.is_empty() {
+                self.terminal_screen.export_all_text()
+            } else if !self.log_buffer.is_empty() {
+                self.log_buffer.export_text_encoded(
+                    self.config.display_mode,
+                    self.config.encoding,
+                    self.config.show_timestamps,
+                    self.config.show_direction,
+                    self.config.show_control_tokens,
+                )
+            } else {
+                self.set_status("Empty.", true);
+                cx.notify();
+                return;
+            };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.set_status(format!("Copied {count} frame(s) to clipboard."), false);
+        self.set_status("Copied to clipboard.", false);
         cx.notify();
     }
 
     fn toggle_menu(&mut self, menu: ActiveMenu, cx: &mut Context<Self>) {
-        if self.active_menu == menu {
-            self.active_menu = ActiveMenu::None;
+        self.active_menu = if self.active_menu == menu {
+            ActiveMenu::None
         } else {
-            self.active_menu = menu;
-        }
+            menu
+        };
         cx.notify();
     }
 
@@ -1297,7 +1753,7 @@ impl SerialWorkspace {
             return;
         }
         if let Some(cmd) = self.config.quick_commands.get(idx).cloned() {
-            self.editing_quick_idx = None; // suppress feedback while populating inputs
+            self.editing_quick_idx = None;
             self.quick_name_input
                 .update(cx, |i, cx| i.set_text(cmd.name, cx));
             self.quick_payload_input
@@ -1307,695 +1763,30 @@ impl SerialWorkspace {
         }
     }
 
-    // --- UI Section Renderers ---
+    // =========================================================================
+    // COMPACT UI RENDERERS
+    // =========================================================================
 
-    fn render_top_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Row 1: Single 34px Top Control Bar (Port, Baud, 8N1 Popover, Open/Close | Mode, Encoding, Theme, Lang)
+    fn render_top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
-        let (dot_color, conn_text) = match &self.connection {
-            ConnectionState::Connected => (
-                p.success,
-                format!(
-                    "{} · {}",
-                    self.config.serial.port_name,
-                    self.config.serial.summary_badge()
-                ),
-            ),
-            ConnectionState::Connecting => (p.warning, "Opening...".to_string()),
-            ConnectionState::Reconnecting { attempt } => (
-                p.warning,
-                format!(
-                    "Reconnecting {} (#{})",
-                    self.config.serial.port_name, attempt
-                ),
-            ),
-            ConnectionState::Disconnected => (p.text_muted, "Offline".to_string()),
-        };
-
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_3()
-            .h(px(38.))
-            .bg(p.bg_header)
-            .border_b_1()
-            .border_color(p.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_primary)
-                            .whitespace_nowrap()
-                            .child("GPUI SERIAL"),
-                    )
-                    .child(div().w(px(1.)).h(px(14.)).bg(p.border))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .px_2()
-                            .h(px(22.))
-                            .rounded(px(3.))
-                            .bg(p.bg_surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .max_w(px(300.))
-                            .min_w_0()
-                            .child(div().size(px(7.)).rounded(px(3.5)).bg(dot_color))
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_family(platform_mono_font())
-                                    .text_color(p.text_secondary)
-                                    .truncate()
-                                    .child(conn_text),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    // Output control pins (clickable)
-                    .child(
-                        signal_pill("pin-dtr", "DTR", self.dtr_level, true, p)
-                            .debug_selector(|| "pin-dtr".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_dtr(cx))),
-                    )
-                    .child(
-                        signal_pill("pin-rts", "RTS", self.rts_level, true, p)
-                            .debug_selector(|| "pin-rts".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_rts(cx))),
-                    )
-                    .child(
-                        flat_button(
-                            "btn-break",
-                            "BRK",
-                            ButtonVariant::Secondary,
-                            !self.connection.is_open(),
-                            p,
-                        )
-                        .h(px(22.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(|this, _, _, cx| this.send_break_signal(cx))),
-                    )
-                    .child(div().w(px(1.)).h(px(14.)).mx_1().bg(p.border))
-                    // Input modem status lines (read-only LEDs)
-                    .child(signal_pill(
-                        "line-cts",
-                        "CTS",
-                        self.modem_lines.cts,
-                        false,
-                        p,
-                    ))
-                    .child(signal_pill(
-                        "line-dsr",
-                        "DSR",
-                        self.modem_lines.dsr,
-                        false,
-                        p,
-                    ))
-                    .child(signal_pill("line-cd", "CD", self.modem_lines.cd, false, p))
-                    .child(signal_pill("line-ri", "RI", self.modem_lines.ri, false, p))
-                    .child(div().w(px(1.)).h(px(14.)).mx_1().bg(p.border))
-                    .child(
-                        flat_button(
-                            "btn-toggle-macros",
-                            "Macros",
-                            if self.config.show_quick_panel {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .debug_selector(|| "btn-toggle-macros".to_string())
-                        .h(px(24.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.show_quick_panel = !this.config.show_quick_panel;
-                            this.persist_config();
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        flat_button(
-                            "btn-theme",
-                            self.config.theme.label(),
-                            ButtonVariant::Secondary,
-                            false,
-                            p,
-                        )
-                        .debug_selector(|| "btn-theme".to_string())
-                        .h(px(24.))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
-                    ),
-            )
-    }
-
-    fn render_left_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette();
+        let t = self.i18n();
         let locked = self.connection.is_busy();
         let port_open = self.active_menu == ActiveMenu::Port;
         let baud_open = self.active_menu == ActiveMenu::Baud;
+        let cfg_open = self.active_menu == ActiveMenu::SerialParams;
+        let enc_open = self.active_menu == ActiveMenu::Encoding;
 
-        let (connect_label, connect_variant) = match &self.connection {
-            ConnectionState::Disconnected => ("Open Port", ButtonVariant::Primary),
-            ConnectionState::Connecting => ("Connecting...", ButtonVariant::Warning),
-            ConnectionState::Connected => ("Close Port", ButtonVariant::Danger),
-            ConnectionState::Reconnecting { .. } => ("Cancel Reconnect", ButtonVariant::Warning),
+        let (conn_label, conn_variant) = match &self.connection {
+            ConnectionState::Disconnected => (t.open(), ButtonVariant::Primary),
+            ConnectionState::Connecting => (t.connecting(), ButtonVariant::Warning),
+            ConnectionState::Connected => (t.close(), ButtonVariant::Danger),
+            ConnectionState::Reconnecting { .. } => (t.cancel_reconnect(), ButtonVariant::Warning),
         };
 
-        div()
-            .id("left-sidebar-scroll")
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap_3()
-            .w(px(236.))
-            .h_full()
-            .overflow_y_scroll()
-            .p_3()
-            .bg(p.bg_panel)
-            .border_r_1()
-            .border_color(p.border)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    // 1. PORT SELECTOR
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(section_title("SERIAL PORT", p))
-                                    .child(
-                                        flat_button(
-                                            "btn-refresh-ports",
-                                            "Refresh",
-                                            ButtonVariant::Ghost,
-                                            locked,
-                                            p,
-                                        )
-                                        .h(px(20.))
-                                        .px_1p5()
-                                        .text_size(px(11.))
-                                        .when(!locked, |el| {
-                                            el.on_click(cx.listener(|this, _, _, cx| {
-                                                this.refresh_ports(cx);
-                                            }))
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .h(px(28.))
-                                    .when(locked, |el| el.opacity(0.6))
-                                    .child(div().flex_1().h_full().child(self.port_input.clone()))
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .h_full()
-                                            .child(
-                                                div()
-                                                    .id("port-dropdown-trigger")
-                                                    .debug_selector(|| "port-trigger".to_string())
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .w(px(28.))
-                                                    .h_full()
-                                                    .rounded(px(3.))
-                                                    .border_1()
-                                                    .border_color(if port_open {
-                                                        p.border_focus
-                                                    } else {
-                                                        p.border
-                                                    })
-                                                    .bg(p.bg_surface)
-                                                    .text_size(px(11.))
-                                                    .text_color(p.text_secondary)
-                                                    .when(!locked, |el| {
-                                                        el.cursor_pointer()
-                                                            .hover(move |s| s.bg(p.bg_hover))
-                                                    })
-                                                    .when(!locked && !port_open, |el| {
-                                                        el.on_click(cx.listener(
-                                                            |this, _, _, cx| {
-                                                                this.toggle_menu(
-                                                                    ActiveMenu::Port,
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                    })
-                                                    .child("▾"),
-                                            )
-                                            .when(port_open && !locked, |wrap| {
-                                                let list = div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .on_mouse_down_out(cx.listener(
-                                                        |this, _, _, cx| {
-                                                            this.active_menu = ActiveMenu::None;
-                                                            cx.notify();
-                                                        },
-                                                    ))
-                                                    .children(self.ports.iter().enumerate().map(
-                                                        |(ix, port)| {
-                                                            let name = port.name.clone();
-                                                            let subtitle = port.subtitle.clone();
-                                                            let selected = name
-                                                                == self.config.serial.port_name;
-                                                            div()
-                                                                .id(("port-opt", ix))
-                                                                .flex()
-                                                                .flex_col()
-                                                                .px_2p5()
-                                                                .py_1p5()
-                                                                .cursor_pointer()
-                                                                .bg(if selected {
-                                                                    p.bg_selected
-                                                                } else {
-                                                                    gpui::transparent_black()
-                                                                })
-                                                                .hover(move |s| s.bg(p.bg_hover))
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        this.config
-                                                                            .serial
-                                                                            .port_name =
-                                                                            name.clone();
-                                                                        this.port_input.update(
-                                                                            cx,
-                                                                            |i, cx| {
-                                                                                i.set_text(
-                                                                                    name.clone(),
-                                                                                    cx,
-                                                                                )
-                                                                            },
-                                                                        );
-                                                                        this.active_menu =
-                                                                            ActiveMenu::None;
-                                                                        this.persist_config();
-                                                                        cx.notify();
-                                                                    },
-                                                                ))
-                                                                .child(
-                                                                    div()
-                                                                        .font_family(
-                                                                            platform_mono_font(),
-                                                                        )
-                                                                        .text_size(px(12.))
-                                                                        .text_color(p.text_primary)
-                                                                        .truncate()
-                                                                        .child(port.name.clone()),
-                                                                )
-                                                                .when(!subtitle.is_empty(), |row| {
-                                                                    row.child(
-                                                                        div()
-                                                                            .text_size(px(10.5))
-                                                                            .text_color(
-                                                                                p.text_muted,
-                                                                            )
-                                                                            .truncate()
-                                                                            .child(subtitle),
-                                                                    )
-                                                                })
-                                                        },
-                                                    ));
-                                                wrap.child(
-                                                    div().absolute().right_0().top_full().child(
-                                                        floating_menu(
-                                                            "port-menu",
-                                                            270.,
-                                                            260.,
-                                                            false,
-                                                            p,
-                                                            list,
-                                                        ),
-                                                    ),
-                                                )
-                                            }),
-                                    ),
-                            ),
-                    )
-                    // 2. BAUD RATE COMBO-BOX (Custom Input + Presets Menu)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(section_title("BAUD RATE (CUSTOM OR PRESET)", p))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .h(px(28.))
-                                    .when(locked, |el| el.opacity(0.6))
-                                    .child(div().flex_1().h_full().child(self.baud_input.clone()))
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .h_full()
-                                            .child(
-                                                div()
-                                                    .id("baud-preset-trigger")
-                                                    .debug_selector(|| "baud-trigger".to_string())
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .w(px(28.))
-                                                    .h_full()
-                                                    .rounded(px(3.))
-                                                    .border_1()
-                                                    .border_color(if baud_open {
-                                                        p.border_focus
-                                                    } else {
-                                                        p.border
-                                                    })
-                                                    .bg(p.bg_surface)
-                                                    .text_size(px(11.))
-                                                    .text_color(p.text_secondary)
-                                                    .when(!locked, |el| {
-                                                        el.cursor_pointer()
-                                                            .hover(move |s| s.bg(p.bg_hover))
-                                                    })
-                                                    .when(!locked && !baud_open, |el| {
-                                                        el.on_click(cx.listener(
-                                                            |this, _, _, cx| {
-                                                                this.toggle_menu(
-                                                                    ActiveMenu::Baud,
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                    })
-                                                    .child("▾"),
-                                            )
-                                            .when(baud_open && !locked, |wrap| {
-                                                let list = div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .on_mouse_down_out(cx.listener(
-                                                        |this, _, _, cx| {
-                                                            this.active_menu = ActiveMenu::None;
-                                                            cx.notify();
-                                                        },
-                                                    ))
-                                                    .children(
-                                                        BAUD_RATE_PRESETS.iter().enumerate().map(
-                                                            |(ix, &rate)| {
-                                                                let selected = rate
-                                                                    == self.config.serial.baud_rate;
-                                                                div()
-                                                                    .id(("baud-opt", ix))
-                                                                    .px_2p5()
-                                                                    .py_1()
-                                                                    .cursor_pointer()
-                                                                    .font_family(
-                                                                        platform_mono_font(),
-                                                                    )
-                                                                    .text_size(px(12.))
-                                                                    .text_color(p.text_primary)
-                                                                    .bg(if selected {
-                                                                        p.bg_selected
-                                                                    } else {
-                                                                        gpui::transparent_black()
-                                                                    })
-                                                                    .hover(move |s| {
-                                                                        s.bg(p.bg_hover)
-                                                                    })
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, _, cx| {
-                                                                            this.config
-                                                                                .serial
-                                                                                .baud_rate = rate;
-                                                                            this.baud_input.update(
-                                                                                cx,
-                                                                                |i, cx| {
-                                                                                    i.set_text(
-                                                                                        rate.to_string(),
-                                                                                        cx,
-                                                                                    )
-                                                                                },
-                                                                            );
-                                                                            this.active_menu =
-                                                                                ActiveMenu::None;
-                                                                            this.persist_config();
-                                                                            cx.notify();
-                                                                        },
-                                                                    ))
-                                                                    .child(format!("{rate} bps"))
-                                                            },
-                                                        ),
-                                                    );
-                                                wrap.child(
-                                                    div().absolute().left_0().top_full().child(
-                                                        floating_menu(
-                                                            "baud-menu",
-                                                            150.,
-                                                            260.,
-                                                            false,
-                                                            p,
-                                                            list,
-                                                        ),
-                                                    ),
-                                                )
-                                            }),
-                                    ),
-                            ),
-                    )
-                    // 3. DATA BITS
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(section_title("DATA BITS", p))
-                            .child(
-                                div().flex().gap_1().children(
-                                    DataBitsSetting::ALL.iter().enumerate().map(|(ix, &bits)| {
-                                        let active = self.config.serial.data_bits == bits;
-                                        flat_button(
-                                            ("dbits", ix),
-                                            bits.label(),
-                                            if active {
-                                                ButtonVariant::ActiveToggle
-                                            } else {
-                                                ButtonVariant::Secondary
-                                            },
-                                            locked,
-                                            p,
-                                        )
-                                        .flex_1()
-                                        .h(px(25.))
-                                        .when(!locked, |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.config.serial.data_bits = bits;
-                                                this.persist_config();
-                                                cx.notify();
-                                            }))
-                                        })
-                                    }),
-                                ),
-                            ),
-                    )
-                    // 4. PARITY
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(section_title("PARITY", p))
-                            .child(
-                                div().flex().gap_1().children(
-                                    ParitySetting::ALL.iter().enumerate().map(|(ix, &par)| {
-                                        let active = self.config.serial.parity == par;
-                                        flat_button(
-                                            ("parity", ix),
-                                            par.label(),
-                                            if active {
-                                                ButtonVariant::ActiveToggle
-                                            } else {
-                                                ButtonVariant::Secondary
-                                            },
-                                            locked,
-                                            p,
-                                        )
-                                        .flex_1()
-                                        .h(px(25.))
-                                        .when(!locked, |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.config.serial.parity = par;
-                                                this.persist_config();
-                                                cx.notify();
-                                            }))
-                                        })
-                                    }),
-                                ),
-                            ),
-                    )
-                    // 5. STOP BITS
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(section_title("STOP BITS", p))
-                            .child(
-                                div().flex().gap_1().children(
-                                    StopBitsSetting::ALL.iter().enumerate().map(|(ix, &sb)| {
-                                        let active = self.config.serial.stop_bits == sb;
-                                        flat_button(
-                                            ("sbits", ix),
-                                            sb.label(),
-                                            if active {
-                                                ButtonVariant::ActiveToggle
-                                            } else {
-                                                ButtonVariant::Secondary
-                                            },
-                                            locked,
-                                            p,
-                                        )
-                                        .flex_1()
-                                        .h(px(25.))
-                                        .when(!locked, |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.config.serial.stop_bits = sb;
-                                                this.persist_config();
-                                                cx.notify();
-                                            }))
-                                        })
-                                    }),
-                                ),
-                            ),
-                    )
-                    // 6. FLOW CONTROL
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(section_title("FLOW CONTROL", p))
-                            .child(
-                                div().flex().gap_1().children(
-                                    FlowControlSetting::ALL.iter().enumerate().map(|(ix, &fc)| {
-                                        let active = self.config.serial.flow_control == fc;
-                                        flat_button(
-                                            ("flow", ix),
-                                            fc.label(),
-                                            if active {
-                                                ButtonVariant::ActiveToggle
-                                            } else {
-                                                ButtonVariant::Secondary
-                                            },
-                                            locked,
-                                            p,
-                                        )
-                                        .flex_1()
-                                        .px_1()
-                                        .h(px(25.))
-                                        .text_size(px(11.))
-                                        .when(!locked, |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.config.serial.flow_control = fc;
-                                                this.persist_config();
-                                                cx.notify();
-                                            }))
-                                        })
-                                    }),
-                                ),
-                            ),
-                    )
-                    // 7. AUTO-RECONNECT TOGGLE
-                    .child(
-                        flat_button(
-                            "btn-auto-reconnect",
-                            if self.config.serial.auto_reconnect {
-                                "[x] Auto-Reconnect on Unplug"
-                            } else {
-                                "[ ] Auto-Reconnect on Unplug"
-                            },
-                            if self.config.serial.auto_reconnect {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .w_full()
-                        .justify_start()
-                        .text_size(px(11.5))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.serial.auto_reconnect = !this.config.serial.auto_reconnect;
-                            this.persist_config();
-                            cx.notify();
-                        })),
-                    )
-                    // PRIMARY OPEN / CLOSE ACTION
-                    .child(
-                        flat_button("btn-open-close", connect_label, connect_variant, false, p)
-                            .debug_selector(|| "btn-open-close".to_string())
-                            .w_full()
-                            .h(px(34.))
-                            .mt_1()
-                            .text_size(px(13.))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_connection(cx);
-                            })),
-                    ),
-            )
-            // Keyboard shortcut cheat sheet at bottom of sidebar
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(p.border)
-                    .text_size(px(10.5))
-                    .text_color(p.text_muted)
-                    .child("Shortcuts:")
-                    .child("Cmd/Ctrl+D  Open / Close")
-                    .child("Cmd/Ctrl+K  Clear Log")
-                    .child("Cmd/Ctrl+F  Filter Frames")
-                    .child("Enter       Send Payload"),
-            )
-    }
-
-    fn render_monitor_toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette();
-        let framing_open = self.active_menu == ActiveMenu::Framing;
-        let save_open = self.active_menu == ActiveMenu::Save;
-        let pause_label = if self.paused {
-            if self.paused_queue.is_empty() {
-                "Paused".to_string()
-            } else {
-                format!("Paused (+{})", self.paused_queue.len())
-            }
-        } else {
-            "Pause".to_string()
+        let theme_label = match self.config.theme {
+            crate::config::ThemeMode::Light => t.theme_dark(),
+            crate::config::ThemeMode::Dark => t.theme_light(),
         };
 
         div()
@@ -2003,52 +1794,290 @@ impl SerialWorkspace {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_2()
-            .px_3()
-            .py_1p5()
-            .bg(p.bg_panel)
+            .gap(px(5.))
+            .px_2()
+            .py(px(5.))
+            .bg(p.bg_header)
             .border_b_1()
             .border_color(p.border)
+            // Left cluster: Port + Refresh + Baud + 8N1 + Open/Close
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .gap_1()
-                    // Display format: ASCII | HEX | HEX+ASCII
-                    .children(DisplayMode::ALL.iter().enumerate().map(|(ix, &m)| {
-                        let active = self.config.display_mode == m;
-                        flat_button(
-                            ("disp-mode", ix),
-                            m.label(),
-                            if active {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .h(px(24.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.config.display_mode = m;
-                            this.display_dirty = true;
-                            this.rebuild_display_rows_if_needed();
-                            this.persist_config();
-                            cx.notify();
-                        }))
-                    }))
-                    .child(div().w(px(1.)).h(px(14.)).mx_0p5().bg(p.border))
-                    // Framing dropdown
+                    .gap(px(4.))
+                    // Port combo-box
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .h(px(24.))
+                            .when(locked, |el| el.opacity(0.6))
+                            .child(div().w(px(142.)).h_full().child(self.port_input.clone()))
+                            .child(
+                                div()
+                                    .relative()
+                                    .h_full()
+                                    .child(
+                                        div()
+                                            .id("port-dropdown-trigger")
+                                            .debug_selector(|| "port-trigger".to_string())
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(22.))
+                                            .h_full()
+                                            .rounded(px(3.))
+                                            .border_1()
+                                            .border_color(if port_open {
+                                                p.border_focus
+                                            } else {
+                                                p.border
+                                            })
+                                            .bg(p.bg_surface)
+                                            .text_size(px(10.))
+                                            .text_color(p.text_secondary)
+                                            .when(!locked, |el| {
+                                                el.cursor_pointer().hover(move |s| s.bg(p.bg_hover))
+                                            })
+                                            .when(!locked && !port_open, |el| {
+                                                el.on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_menu(ActiveMenu::Port, cx);
+                                                }))
+                                            })
+                                            .child("▾"),
+                                    )
+                                    .when(port_open && !locked, |wrap| {
+                                        let list = div()
+                                            .flex()
+                                            .flex_col()
+                                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                                this.active_menu = ActiveMenu::None;
+                                                cx.notify();
+                                            }))
+                                            .children(self.ports.iter().enumerate().map(
+                                                |(ix, port)| {
+                                                    let name = port.name.clone();
+                                                    let sub = port.subtitle.clone();
+                                                    let sel = name == self.config.serial.port_name;
+                                                    div()
+                                                        .id(("port-opt", ix))
+                                                        .flex()
+                                                        .flex_col()
+                                                        .px_2()
+                                                        .py_1()
+                                                        .cursor_pointer()
+                                                        .bg(if sel {
+                                                            p.bg_selected
+                                                        } else {
+                                                            gpui::transparent_black()
+                                                        })
+                                                        .hover(move |s| s.bg(p.bg_hover))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.config.serial.port_name =
+                                                                    name.clone();
+                                                                this.port_input.update(
+                                                                    cx,
+                                                                    |i, cx| {
+                                                                        i.set_text(name.clone(), cx)
+                                                                    },
+                                                                );
+                                                                this.active_menu = ActiveMenu::None;
+                                                                this.persist_config();
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .font_family(platform_mono_font())
+                                                                .text_size(px(11.5))
+                                                                .text_color(p.text_primary)
+                                                                .truncate()
+                                                                .child(port.name.clone()),
+                                                        )
+                                                        .when(!sub.is_empty(), |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .text_size(px(10.))
+                                                                    .text_color(p.text_muted)
+                                                                    .truncate()
+                                                                    .child(sub),
+                                                            )
+                                                        })
+                                                },
+                                            ));
+                                        wrap.child(div().absolute().left_0().top_full().child(
+                                            floating_menu("port-menu", 260., 260., false, p, list),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    // Compact refresh icon button
+                    .child(
+                        flat_button("btn-refresh", "↻", ButtonVariant::Secondary, locked, p)
+                            .w(px(24.))
+                            .h(px(24.))
+                            .px_0()
+                            .when(!locked, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.refresh_ports(cx)))
+                            }),
+                    )
+                    // Baud rate combo-box
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .h(px(24.))
+                            .when(locked, |el| el.opacity(0.6))
+                            .child(div().w(px(72.)).h_full().child(self.baud_input.clone()))
+                            .child(
+                                div()
+                                    .relative()
+                                    .h_full()
+                                    .child(
+                                        div()
+                                            .id("baud-preset-trigger")
+                                            .debug_selector(|| "baud-trigger".to_string())
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(20.))
+                                            .h_full()
+                                            .rounded(px(3.))
+                                            .border_1()
+                                            .border_color(if baud_open {
+                                                p.border_focus
+                                            } else {
+                                                p.border
+                                            })
+                                            .bg(p.bg_surface)
+                                            .text_size(px(10.))
+                                            .text_color(p.text_secondary)
+                                            .when(!locked, |el| {
+                                                el.cursor_pointer().hover(move |s| s.bg(p.bg_hover))
+                                            })
+                                            .when(!locked && !baud_open, |el| {
+                                                el.on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_menu(ActiveMenu::Baud, cx);
+                                                }))
+                                            })
+                                            .child("▾"),
+                                    )
+                                    .when(baud_open && !locked, |wrap| {
+                                        let list = div()
+                                            .flex()
+                                            .flex_col()
+                                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                                this.active_menu = ActiveMenu::None;
+                                                cx.notify();
+                                            }))
+                                            .children(BAUD_RATE_PRESETS.iter().enumerate().map(
+                                                |(ix, &rate)| {
+                                                    let sel = rate == self.config.serial.baud_rate;
+                                                    div()
+                                                        .id(("baud-opt", ix))
+                                                        .px_2()
+                                                        .py(px(3.))
+                                                        .cursor_pointer()
+                                                        .font_family(platform_mono_font())
+                                                        .text_size(px(11.5))
+                                                        .text_color(p.text_primary)
+                                                        .bg(if sel {
+                                                            p.bg_selected
+                                                        } else {
+                                                            gpui::transparent_black()
+                                                        })
+                                                        .hover(move |s| s.bg(p.bg_hover))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.config.serial.baud_rate = rate;
+                                                                this.baud_input.update(
+                                                                    cx,
+                                                                    |i, cx| {
+                                                                        i.set_text(
+                                                                            rate.to_string(),
+                                                                            cx,
+                                                                        );
+                                                                        i.set_invalid(false, cx);
+                                                                    },
+                                                                );
+                                                                this.active_menu = ActiveMenu::None;
+                                                                this.persist_config();
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(format!("{rate}"))
+                                                },
+                                            ));
+                                        wrap.child(div().absolute().left_0().top_full().child(
+                                            floating_menu("baud-menu", 120., 250., false, p, list),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    // Compact 8N1 UART format & hardware control popover trigger
+                    .child(self.render_serial_params_button(cfg_open, locked, cx))
+                    // Primary Open / Close button
+                    .child(
+                        flat_button("btn-open-close", conn_label, conn_variant, false, p)
+                            .debug_selector(|| "btn-open-close".to_string())
+                            .h(px(24.))
+                            .px_2p5()
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_connection(cx))),
+                    ),
+            )
+            // Right cluster: [Direct | Terminal] + Encoding + Theme + Language
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    // Mode segmented switch: Direct | Terminal
+                    .child(
+                        segmented_track(p)
+                            .child(
+                                segmented_item(
+                                    "mode-direct",
+                                    t.mode_direct(),
+                                    self.config.work_mode == WorkMode::Direct,
+                                    false,
+                                    p,
+                                )
+                                .debug_selector(|| "mode-direct".to_string())
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.set_work_mode(WorkMode::Direct, window, cx);
+                                    },
+                                )),
+                            )
+                            .child(
+                                segmented_item(
+                                    "mode-terminal",
+                                    t.mode_terminal(),
+                                    self.config.work_mode == WorkMode::Terminal,
+                                    false,
+                                    p,
+                                )
+                                .debug_selector(|| "mode-terminal".to_string())
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.set_work_mode(WorkMode::Terminal, window, cx);
+                                    },
+                                )),
+                            ),
+                    )
+                    // Character Encoding dropdown (UTF-8, GBK, GB18030, Big5, Shift_JIS, UTF-16, Latin-1...)
                     .child(
                         div()
                             .relative()
                             .child(
                                 flat_button(
-                                    "btn-framing-menu",
-                                    format!("{} ▾", self.config.framing_mode.short_label()),
-                                    if framing_open {
+                                    "btn-encoding-menu",
+                                    format!("{} ▾", self.config.encoding.label()),
+                                    if enc_open {
                                         ButtonVariant::ActiveToggle
                                     } else {
                                         ButtonVariant::Secondary
@@ -2056,16 +2085,15 @@ impl SerialWorkspace {
                                     false,
                                     p,
                                 )
-                                .debug_selector(|| "btn-framing-menu".to_string())
+                                .debug_selector(|| "btn-encoding-menu".to_string())
                                 .h(px(24.))
-                                .text_size(px(11.))
-                                .when(!framing_open, |b| {
+                                .when(!enc_open, |b| {
                                     b.on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_menu(ActiveMenu::Framing, cx);
+                                        this.toggle_menu(ActiveMenu::Encoding, cx);
                                     }))
                                 }),
                             )
-                            .when(framing_open, |wrap| {
+                            .when(enc_open, |wrap| {
                                 let list = div()
                                     .flex()
                                     .flex_col()
@@ -2073,158 +2101,548 @@ impl SerialWorkspace {
                                         this.active_menu = ActiveMenu::None;
                                         cx.notify();
                                     }))
-                                    .children(FramingMode::PRESETS.iter().enumerate().map(
-                                        |(ix, &fm)| {
-                                            let selected = self.config.framing_mode == fm;
+                                    .children(CharEncoding::ALL.iter().enumerate().map(
+                                        |(ix, &enc)| {
+                                            let sel = self.config.encoding == enc;
                                             div()
-                                                .id(("framing-opt", ix))
+                                                .id(("enc-opt", ix))
                                                 .px_2p5()
-                                                .py_1p5()
+                                                .py_1()
                                                 .cursor_pointer()
-                                                .text_size(px(12.))
+                                                .font_family(platform_mono_font())
+                                                .text_size(px(11.5))
                                                 .text_color(p.text_primary)
-                                                .bg(if selected {
+                                                .bg(if sel {
                                                     p.bg_selected
                                                 } else {
                                                     gpui::transparent_black()
                                                 })
                                                 .hover(move |s| s.bg(p.bg_hover))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.config.framing_mode = fm;
-                                                    if let Some((ts, bytes)) =
-                                                        this.accumulator.set_mode(fm)
-                                                    {
-                                                        this.ingest_entry_kind(
-                                                            EntryKind::Rx,
-                                                            ts,
-                                                            bytes,
-                                                            None,
-                                                        );
-                                                    }
-                                                    this.active_menu = ActiveMenu::None;
-                                                    this.persist_config();
-                                                    cx.notify();
+                                                    this.set_encoding(enc, cx);
                                                 }))
-                                                .child(fm.label())
+                                                .child(enc.label())
                                         },
                                     ));
-                                wrap.child(div().absolute().left_0().top_full().child(
-                                    floating_menu("framing-menu", 200., 220., false, p, list),
-                                ))
+                                wrap.child(
+                                    div().absolute().right_0().top_full().child(floating_menu(
+                                        "enc-menu", 125., 260., false, p, list,
+                                    )),
+                                )
                             }),
                     )
-                    .child(div().w(px(1.)).h(px(14.)).mx_0p5().bg(p.border))
-                    // Display toggles: Time, Dir, Ctrl, Wrap, Follow, Pause
+                    // Light / Dark monochrome theme toggle
                     .child(
-                        flat_button(
-                            "btn-ts",
-                            "Time",
-                            if self.config.show_timestamps {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .h(px(24.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.show_timestamps = !this.config.show_timestamps;
-                            this.persist_config();
-                            cx.notify();
-                        })),
+                        flat_button("btn-theme", theme_label, ButtonVariant::Secondary, false, p)
+                            .debug_selector(|| "btn-theme".to_string())
+                            .h(px(24.))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
                     )
+                    // Chinese / English runtime language toggle
                     .child(
                         flat_button(
-                            "btn-dir",
-                            "Dir",
-                            if self.config.show_direction {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
+                            "btn-lang",
+                            self.config.lang.switch_label(),
+                            ButtonVariant::Secondary,
                             false,
                             p,
                         )
+                        .debug_selector(|| "btn-lang".to_string())
                         .h(px(24.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.show_direction = !this.config.show_direction;
-                            this.persist_config();
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_language(cx))),
+                    ),
+            )
+    }
+
+    /// Compact `8N1 ▾` popover replacing the bulky permanent left sidebar.
+    fn render_serial_params_button(
+        &self,
+        cfg_open: bool,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.palette();
+        let t = self.i18n();
+        let badge = format!("{} ▾", self.config.serial.format_code());
+
+        div()
+            .relative()
+            .child(
+                flat_button(
+                    "btn-serial-cfg",
+                    badge,
+                    if cfg_open {
+                        ButtonVariant::ActiveToggle
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    false,
+                    p,
+                )
+                .debug_selector(|| "btn-serial-cfg".to_string())
+                .h(px(24.))
+                .font_family(platform_mono_font())
+                .when(!cfg_open, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_menu(ActiveMenu::SerialParams, cx);
+                    }))
+                }),
+            )
+            .when(cfg_open, |wrap| {
+                let panel = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_2()
+                    .text_size(px(11.))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.active_menu = ActiveMenu::None;
+                        cx.notify();
+                    }))
+                    // Data bits
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_color(p.text_secondary).child(t.data_bits()))
+                            .child(segmented_track(p).children(
+                                DataBitsSetting::ALL.iter().enumerate().map(|(ix, &db)| {
+                                    segmented_item(
+                                        ("cfg-db", ix),
+                                        db.label(),
+                                        self.config.serial.data_bits == db,
+                                        locked,
+                                        p,
+                                    )
+                                    .when(!locked, |b| {
+                                        b.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.config.serial.data_bits = db;
+                                            this.persist_config();
+                                            cx.notify();
+                                        }))
+                                    })
+                                }),
+                            )),
                     )
+                    // Parity
                     .child(
-                        flat_button(
-                            "btn-ctrl-chars",
-                            "Ctrl",
-                            if self.config.show_control_tokens {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .h(px(24.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.show_control_tokens = !this.config.show_control_tokens;
-                            this.display_dirty = true;
-                            this.rebuild_display_rows_if_needed();
-                            this.persist_config();
-                            cx.notify();
-                        })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_color(p.text_secondary).child(t.parity()))
+                            .child(segmented_track(p).children(
+                                ParitySetting::ALL.iter().enumerate().map(|(ix, &par)| {
+                                    segmented_item(
+                                        ("cfg-par", ix),
+                                        par.label(),
+                                        self.config.serial.parity == par,
+                                        locked,
+                                        p,
+                                    )
+                                    .when(!locked, |b| {
+                                        b.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.config.serial.parity = par;
+                                            this.persist_config();
+                                            cx.notify();
+                                        }))
+                                    })
+                                }),
+                            )),
                     )
+                    // Stop bits
                     .child(
-                        flat_button(
-                            "btn-wrap",
-                            "Wrap",
-                            if self.config.word_wrap {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .h(px(24.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.word_wrap = !this.config.word_wrap;
-                            this.display_dirty = true;
-                            this.rebuild_display_rows_if_needed();
-                            this.persist_config();
-                            cx.notify();
-                        })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_color(p.text_secondary).child(t.stop_bits()))
+                            .child(segmented_track(p).children(
+                                StopBitsSetting::ALL.iter().enumerate().map(|(ix, &sb)| {
+                                    segmented_item(
+                                        ("cfg-sb", ix),
+                                        sb.label(),
+                                        self.config.serial.stop_bits == sb,
+                                        locked,
+                                        p,
+                                    )
+                                    .when(!locked, |b| {
+                                        b.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.config.serial.stop_bits = sb;
+                                            this.persist_config();
+                                            cx.notify();
+                                        }))
+                                    })
+                                }),
+                            )),
                     )
+                    // Flow control
                     .child(
-                        flat_button(
-                            "btn-follow",
-                            "Follow",
-                            if self.config.auto_scroll {
-                                ButtonVariant::ActiveToggle
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            false,
-                            p,
-                        )
-                        .h(px(24.))
-                        .text_size(px(11.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.config.auto_scroll = !this.config.auto_scroll;
-                            if this.config.auto_scroll && !this.display_rows.is_empty() {
-                                this.log_scroll.scroll_to_item(
-                                    this.display_rows.len() - 1,
-                                    ScrollStrategy::Bottom,
-                                );
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_color(p.text_secondary).child(t.flow_ctrl()))
+                            .child(segmented_track(p).children(
+                                FlowControlSetting::ALL.iter().enumerate().map(|(ix, &fc)| {
+                                    segmented_item(
+                                        ("cfg-fc", ix),
+                                        fc.label(),
+                                        self.config.serial.flow_control == fc,
+                                        locked,
+                                        p,
+                                    )
+                                    .when(!locked, |b| {
+                                        b.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.config.serial.flow_control = fc;
+                                            this.persist_config();
+                                            cx.notify();
+                                        }))
+                                    })
+                                }),
+                            )),
+                    )
+                    // Auto-Reconnect + BREAK row
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .pt_1()
+                            .border_t_1()
+                            .border_color(p.border)
+                            .child(
+                                flat_button(
+                                    "cfg-autoreconn",
+                                    format!(
+                                        "{} {}",
+                                        if self.config.serial.auto_reconnect {
+                                            "✓"
+                                        } else {
+                                            "○"
+                                        },
+                                        t.auto_reconnect()
+                                    ),
+                                    ButtonVariant::Secondary,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.config.serial.auto_reconnect =
+                                            !this.config.serial.auto_reconnect;
+                                        this.persist_config();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                flat_button(
+                                    "cfg-break",
+                                    t.send_break(),
+                                    ButtonVariant::Secondary,
+                                    !self.connection.is_open(),
+                                    p,
+                                )
+                                .when(
+                                    self.connection.is_open(),
+                                    |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.send_break_signal(cx);
+                                        }))
+                                    },
+                                ),
+                            ),
+                    );
+                wrap.child(div().absolute().left_0().top_full().child(floating_menu(
+                    "serial-cfg-menu",
+                    248.,
+                    280.,
+                    false,
+                    p,
+                    panel,
+                )))
+            })
+    }
+
+    /// Row 2: Slim 28px Sub-Toolbar (Display Mode, Framing/Echo, Time/Wrap/Pause | Filter, Macros, Save, Clear)
+    fn render_sub_toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+        let t = self.i18n();
+        let is_terminal = self.config.work_mode == WorkMode::Terminal;
+        let framing_open = self.active_menu == ActiveMenu::Framing;
+        let save_open = self.active_menu == ActiveMenu::Save;
+
+        let pause_label = if self.paused {
+            if self.paused_queue.is_empty() {
+                t.paused().to_string()
+            } else {
+                format!("{}+{}", t.paused(), self.paused_queue.len())
+            }
+        } else {
+            t.pause().to_string()
+        };
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(4.))
+            .px_2()
+            .py(px(3.))
+            .bg(p.bg_panel)
+            .border_b_1()
+            .border_color(p.border)
+            // Left view controls
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    // Text / HEX / Mix segmented control
+                    .child(if is_terminal {
+                        segmented_track(p)
+                            .h(px(21.))
+                            .child(
+                                segmented_item(
+                                    "term-view-tty",
+                                    "TTY",
+                                    self.config.display_mode != DisplayMode::Hex,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.config.display_mode = DisplayMode::Ascii;
+                                        this.persist_config();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                segmented_item(
+                                    "term-view-hex",
+                                    "HEX",
+                                    self.config.display_mode == DisplayMode::Hex,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.config.display_mode = DisplayMode::Hex;
+                                        this.display_dirty = true;
+                                        this.rebuild_display_rows_if_needed();
+                                        this.persist_config();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                    } else {
+                        segmented_track(p)
+                            .h(px(21.))
+                            .child(
+                                segmented_item(
+                                    "view-txt",
+                                    t.view_text(),
+                                    self.config.display_mode == DisplayMode::Ascii,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.config.display_mode = DisplayMode::Ascii;
+                                        this.display_dirty = true;
+                                        this.rebuild_display_rows_if_needed();
+                                        this.persist_config();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                segmented_item(
+                                    "view-hex",
+                                    "HEX",
+                                    self.config.display_mode == DisplayMode::Hex,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.config.display_mode = DisplayMode::Hex;
+                                        this.display_dirty = true;
+                                        this.rebuild_display_rows_if_needed();
+                                        this.persist_config();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                segmented_item(
+                                    "view-mix",
+                                    t.view_mix(),
+                                    self.config.display_mode == DisplayMode::Mixed,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.config.display_mode = DisplayMode::Mixed;
+                                        this.display_dirty = true;
+                                        this.rebuild_display_rows_if_needed();
+                                        this.persist_config();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                    })
+                    .when(!is_terminal, |row| {
+                        let fm_short = match self.config.framing_mode {
+                            FramingMode::NewlineWithIdle { .. } => "Line ▾".to_string(),
+                            FramingMode::PacketTimeout { timeout_ms } => {
+                                format!("{timeout_ms}ms ▾")
                             }
-                            this.persist_config();
-                            cx.notify();
-                        })),
-                    )
+                            FramingMode::Immediate => "Raw ▾".to_string(),
+                        };
+                        row.child(
+                            div()
+                                .relative()
+                                .child(
+                                    flat_button(
+                                        "btn-framing-menu",
+                                        fm_short,
+                                        if framing_open {
+                                            ButtonVariant::ActiveToggle
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        },
+                                        false,
+                                        p,
+                                    )
+                                    .debug_selector(|| "btn-framing-menu".to_string())
+                                    .h(px(21.))
+                                    .when(!framing_open, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_menu(ActiveMenu::Framing, cx);
+                                        }))
+                                    }),
+                                )
+                                .when(framing_open, |wrap| {
+                                    let list = div()
+                                        .flex()
+                                        .flex_col()
+                                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                            this.active_menu = ActiveMenu::None;
+                                            cx.notify();
+                                        }))
+                                        .children(FramingMode::PRESETS.iter().enumerate().map(
+                                            |(ix, &fm)| {
+                                                let sel = self.config.framing_mode == fm;
+                                                div()
+                                                    .id(("fm-opt", ix))
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .cursor_pointer()
+                                                    .text_size(px(11.5))
+                                                    .text_color(p.text_primary)
+                                                    .bg(if sel {
+                                                        p.bg_selected
+                                                    } else {
+                                                        gpui::transparent_black()
+                                                    })
+                                                    .hover(move |s| s.bg(p.bg_hover))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.config.framing_mode = fm;
+                                                        if let Some((ts, bytes)) =
+                                                            this.accumulator.set_mode(fm)
+                                                        {
+                                                            this.ingest_entry_kind(
+                                                                EntryKind::Rx,
+                                                                ts,
+                                                                bytes,
+                                                                None,
+                                                            );
+                                                        }
+                                                        this.active_menu = ActiveMenu::None;
+                                                        this.persist_config();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(fm.label())
+                                            },
+                                        ));
+                                    wrap.child(div().absolute().left_0().top_full().child(
+                                        floating_menu("framing-menu", 190., 210., false, p, list),
+                                    ))
+                                }),
+                        )
+                        .child(
+                            flat_button(
+                                "btn-ts",
+                                t.time(),
+                                if self.config.show_timestamps {
+                                    ButtonVariant::ActiveToggle
+                                } else {
+                                    ButtonVariant::Secondary
+                                },
+                                false,
+                                p,
+                            )
+                            .h(px(21.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config.show_timestamps = !this.config.show_timestamps;
+                                this.persist_config();
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            flat_button(
+                                "btn-wrap",
+                                t.wrap(),
+                                if self.config.word_wrap {
+                                    ButtonVariant::ActiveToggle
+                                } else {
+                                    ButtonVariant::Secondary
+                                },
+                                false,
+                                p,
+                            )
+                            .h(px(21.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config.word_wrap = !this.config.word_wrap;
+                                this.display_dirty = true;
+                                this.rebuild_display_rows_if_needed();
+                                this.persist_config();
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .when(is_terminal, |row| {
+                        row.child(
+                            flat_button(
+                                "btn-echo",
+                                t.local_echo(),
+                                if self.config.terminal_local_echo {
+                                    ButtonVariant::ActiveToggle
+                                } else {
+                                    ButtonVariant::Secondary
+                                },
+                                false,
+                                p,
+                            )
+                            .h(px(21.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config.terminal_local_echo = !this.config.terminal_local_echo;
+                                this.persist_config();
+                                cx.notify();
+                            })),
+                        )
+                    })
                     .child(
                         flat_button(
                             "btn-pause",
@@ -2237,41 +2655,72 @@ impl SerialWorkspace {
                             false,
                             p,
                         )
-                        .h(px(24.))
-                        .text_size(px(11.))
+                        .h(px(21.))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
                     ),
             )
-            // Right cluster: Filter + Copy + Save + Clear
+            // Right log utilities: Filter + Macros + Copy + Save + Clear
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .w(px(136.))
-                            .h(px(24.))
-                            .child(self.filter_input.clone()),
-                    )
-                    .when(!self.filter_query.is_empty(), |el| {
-                        el.child(
-                            flat_button(
-                                "btn-clear-filter",
-                                "×",
-                                ButtonVariant::Secondary,
-                                false,
-                                p,
+                    .gap(px(4.))
+                    .when(
+                        !is_terminal || self.config.display_mode == DisplayMode::Hex,
+                        |r| {
+                            r.child(
+                                div()
+                                    .w(px(116.))
+                                    .h(px(21.))
+                                    .child(self.filter_input.clone()),
                             )
-                            .h(px(24.))
-                            .px_1p5()
-                            .on_click(cx.listener(|this, _, _, cx| this.clear_filter(cx))),
-                        )
-                    })
+                            .when(
+                                !self.filter_query.is_empty(),
+                                |el| {
+                                    el.child(
+                                        flat_button(
+                                            "btn-clear-filter",
+                                            "×",
+                                            ButtonVariant::Secondary,
+                                            false,
+                                            p,
+                                        )
+                                        .h(px(21.))
+                                        .px_1()
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.clear_filter(cx)),
+                                        ),
+                                    )
+                                },
+                            )
+                        },
+                    )
                     .child(
-                        flat_button("btn-copy-all", "Copy", ButtonVariant::Secondary, false, p)
-                            .h(px(24.))
-                            .text_size(px(11.))
+                        flat_button(
+                            "btn-toggle-macros",
+                            t.macros(),
+                            if self.config.show_quick_panel {
+                                ButtonVariant::ActiveToggle
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            false,
+                            p,
+                        )
+                        .debug_selector(|| "btn-toggle-macros".to_string())
+                        .h(px(21.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.config.show_quick_panel = !this.config.show_quick_panel;
+                            if !this.config.show_quick_panel {
+                                this.editing_quick_idx = None;
+                            }
+                            this.persist_config();
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        flat_button("btn-copy-all", t.copy(), ButtonVariant::Secondary, false, p)
+                            .h(px(21.))
                             .on_click(cx.listener(|this, _, _, cx| this.copy_all_logs(cx))),
                     )
                     .child(
@@ -2280,7 +2729,7 @@ impl SerialWorkspace {
                             .child(
                                 flat_button(
                                     "btn-save-menu",
-                                    "Save ▾",
+                                    format!("{} ▾", t.save()),
                                     if save_open {
                                         ButtonVariant::ActiveToggle
                                     } else {
@@ -2289,8 +2738,8 @@ impl SerialWorkspace {
                                     false,
                                     p,
                                 )
-                                .h(px(24.))
-                                .text_size(px(11.))
+                                .debug_selector(|| "btn-save-menu".to_string())
+                                .h(px(21.))
                                 .when(!save_open, |b| {
                                     b.on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_menu(ActiveMenu::Save, cx);
@@ -2309,35 +2758,35 @@ impl SerialWorkspace {
                                         div()
                                             .id("save-text-opt")
                                             .px_2p5()
-                                            .py_1p5()
+                                            .py_1()
                                             .cursor_pointer()
-                                            .text_size(px(12.))
+                                            .text_size(px(11.5))
                                             .text_color(p.text_primary)
                                             .hover(move |s| s.bg(p.bg_hover))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.prompt_save_log(false, cx);
                                             }))
-                                            .child("Export Formatted Log (.log)"),
+                                            .child(t.save_text_log()),
                                     )
                                     .child(
                                         div()
                                             .id("save-bin-opt")
                                             .px_2p5()
-                                            .py_1p5()
+                                            .py_1()
                                             .cursor_pointer()
-                                            .text_size(px(12.))
+                                            .text_size(px(11.5))
                                             .text_color(p.text_primary)
                                             .hover(move |s| s.bg(p.bg_hover))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.prompt_save_log(true, cx);
                                             }))
-                                            .child("Export Raw RX Stream (.bin)"),
+                                            .child(t.save_raw_bin()),
                                     );
                                 wrap.child(
-                                    div().absolute().left_0().top_full().child(floating_menu(
+                                    div().absolute().right_0().top_full().child(floating_menu(
                                         "save-menu",
-                                        205.,
-                                        120.,
+                                        190.,
+                                        110.,
                                         false,
                                         p,
                                         list,
@@ -2346,28 +2795,337 @@ impl SerialWorkspace {
                             }),
                     )
                     .child(
-                        flat_button("btn-clear-log", "Clear", ButtonVariant::Secondary, false, p)
-                            .debug_selector(|| "btn-clear-log".to_string())
-                            .h(px(24.))
-                            .text_size(px(11.))
-                            .on_click(cx.listener(|this, _, _, cx| this.clear_terminal(cx))),
+                        flat_button(
+                            "btn-clear-log",
+                            t.clear(),
+                            ButtonVariant::Secondary,
+                            false,
+                            p,
+                        )
+                        .debug_selector(|| "btn-clear-log".to_string())
+                        .h(px(21.))
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_terminal(cx))),
                     ),
             )
     }
 
-    fn render_terminal_log(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Optional slim 1-row horizontal macro chip strip (replaces the fat 254px vertical sidebar!).
+    fn render_macro_chip_strip(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+        let t = self.i18n();
+        let editing_idx = self.editing_quick_idx;
+
+        div()
+            .flex()
+            .flex_col()
+            .bg(p.bg_panel)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .px_2()
+                    .py(px(3.))
+                    .children(
+                        self.config
+                            .quick_commands
+                            .iter()
+                            .enumerate()
+                            .map(|(idx, cmd)| {
+                                let is_ed = editing_idx == Some(idx);
+                                div()
+                                    .id(("macro-chip", idx))
+                                    .flex()
+                                    .items_center()
+                                    .h(px(21.))
+                                    .rounded(px(3.))
+                                    .border_1()
+                                    .border_color(if is_ed { p.border_focus } else { p.border })
+                                    .bg(p.bg_surface)
+                                    .text_size(px(11.))
+                                    .child(
+                                        div()
+                                            .id(("m-fire", idx))
+                                            .px_1p5()
+                                            .h_full()
+                                            .flex()
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .text_color(p.text_primary)
+                                            .hover(move |s| s.bg(p.bg_hover))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.execute_quick_command(idx, cx);
+                                            }))
+                                            .child(cmd.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("m-edit", idx))
+                                            .px_1()
+                                            .h_full()
+                                            .flex()
+                                            .items_center()
+                                            .border_l_1()
+                                            .border_color(p.border)
+                                            .cursor_pointer()
+                                            .text_size(px(10.))
+                                            .text_color(p.text_muted)
+                                            .hover(move |s| {
+                                                s.bg(p.bg_hover).text_color(p.text_primary)
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_quick_editor(idx, cx);
+                                            }))
+                                            .child("✎"),
+                                    )
+                            }),
+                    )
+                    .child(
+                        flat_button(
+                            "btn-add-macro",
+                            t.new_macro(),
+                            ButtonVariant::Ghost,
+                            false,
+                            p,
+                        )
+                        .h(px(21.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let n = this.config.quick_commands.len() + 1;
+                            this.config.quick_commands.push(QuickCommand {
+                                name: format!("M{n}"),
+                                payload: "AT".to_string(),
+                                mode: TxMode::Ascii,
+                                line_ending: LineEnding::CrLf,
+                                checksum: ChecksumAlgo::None,
+                            });
+                            let new_idx = this.config.quick_commands.len() - 1;
+                            this.persist_config();
+                            this.editing_quick_idx = None;
+                            this.open_quick_editor(new_idx, cx);
+                        })),
+                    ),
+            )
+            // Compact 1-row inline editor when a macro chip's `✎` is clicked
+            .when_some(editing_idx, |el, idx| {
+                let Some(slot) = self.config.quick_commands.get(idx).cloned() else {
+                    return el;
+                };
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px_2()
+                        .py(px(3.))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .w(px(110.))
+                                .h(px(22.))
+                                .child(self.quick_name_input.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(120.))
+                                .h(px(22.))
+                                .child(self.quick_payload_input.clone()),
+                        )
+                        .child(
+                            flat_button(
+                                "q-ed-mode",
+                                slot.mode.label(),
+                                ButtonVariant::Secondary,
+                                false,
+                                p,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(s) = this.config.quick_commands.get_mut(idx) {
+                                        s.mode = match s.mode {
+                                            TxMode::Ascii => TxMode::Hex,
+                                            TxMode::Hex => TxMode::Ascii,
+                                        };
+                                        this.persist_config();
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        )
+                        .child(
+                            flat_button(
+                                "q-ed-crc",
+                                slot.checksum.short_label(),
+                                ButtonVariant::Secondary,
+                                false,
+                                p,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(s) = this.config.quick_commands.get_mut(idx) {
+                                        let pos = ChecksumAlgo::ALL
+                                            .iter()
+                                            .position(|&x| x == s.checksum)
+                                            .unwrap_or(0);
+                                        s.checksum =
+                                            ChecksumAlgo::ALL[(pos + 1) % ChecksumAlgo::ALL.len()];
+                                        this.persist_config();
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        )
+                        .child(
+                            flat_button("q-ed-del", "×", ButtonVariant::Danger, false, p)
+                                .px_1p5()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if idx < this.config.quick_commands.len() {
+                                        this.config.quick_commands.remove(idx);
+                                        this.editing_quick_idx = None;
+                                        this.persist_config();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            flat_button("q-ed-done", t.done(), ButtonVariant::Primary, false, p)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.editing_quick_idx = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+    }
+
+    /// Main viewport: switches cleanly between interactive TTY Terminal Mode and framed Direct Mode.
+    fn render_main_viewport(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        if self.config.work_mode == WorkMode::Terminal
+            && self.config.display_mode != DisplayMode::Hex
+        {
+            return self.render_interactive_terminal_viewport(window, cx);
+        }
+        self.render_framed_log_viewport(cx)
+    }
+
+    fn render_interactive_terminal_viewport(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let p = self.palette();
+        let t = self.i18n();
+        let term_focused = self.terminal_capture.focus_handle(cx).is_focused(window);
+        let show_cursor = self.connection.is_open() && term_focused;
+
+        if self.terminal_screen.is_empty() && !self.connection.is_open() {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.bg_app)
+                .text_size(px(12.))
+                .text_color(p.text_muted)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.terminal_capture.focus_handle(cx));
+                    }),
+                )
+                .child(self.terminal_capture.clone())
+                .child(t.empty_offline());
+        }
+
+        if self.terminal_screen.is_empty() && self.connection.is_open() && !term_focused {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.bg_app)
+                .text_size(px(12.))
+                .text_color(p.text_muted)
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.terminal_capture.focus_handle(cx));
+                        cx.notify();
+                    }),
+                )
+                .child(self.terminal_capture.clone())
+                .child(t.empty_online_terminal());
+        }
+
+        let line_count = self.terminal_screen.total_lines(true).max(1);
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(p.bg_app)
+            .py_1()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.terminal_capture.focus_handle(cx));
+                    cx.notify();
+                }),
+            )
+            .child(self.terminal_capture.clone())
+            .child(
+                uniform_list(
+                    "tty-terminal-lines",
+                    line_count,
+                    cx.processor(move |this, range: Range<usize>, _window, _cx| {
+                        let mut rows = Vec::with_capacity(range.len());
+                        for ix in range {
+                            let line = this.terminal_screen.line_at(ix, show_cursor);
+                            rows.push(
+                                div()
+                                    .id(("tty-line", ix))
+                                    .w_full()
+                                    .h(px(19.))
+                                    .px_2p5()
+                                    .flex()
+                                    .items_center()
+                                    .font_family(platform_mono_font())
+                                    .text_size(px(12.))
+                                    .text_color(p.text_primary)
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(line),
+                            );
+                        }
+                        rows
+                    }),
+                )
+                .track_scroll(self.terminal_scroll.clone())
+                .size_full(),
+            )
+    }
+
+    fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.rebuild_display_rows_if_needed();
         let p = self.palette();
+        let t = self.i18n();
         let row_count = self.display_rows.len();
 
         if row_count == 0 {
-            let empty_hint = if !self.filter_query.is_empty() {
-                format!("No frames match filter '{}'.", self.filter_query)
+            let hint = if !self.filter_query.is_empty() {
+                t.empty_no_match()
             } else if self.connection.is_open() {
-                "Port open. Waiting for incoming or outgoing serial frames...".to_string()
+                t.empty_online_direct()
             } else {
-                "No frames captured yet. Select a port (or loopback://virtual) and click Open Port."
-                    .to_string()
+                t.empty_offline()
             };
 
             return div()
@@ -2377,20 +3135,20 @@ impl SerialWorkspace {
                 .items_center()
                 .justify_center()
                 .bg(p.bg_app)
-                .text_size(px(12.5))
+                .text_size(px(12.))
                 .text_color(p.text_muted)
-                .child(empty_hint);
+                .child(hint);
         }
 
         let show_ts = self.config.show_timestamps;
         let show_dir = self.config.show_direction;
         let selected_id = self.selected_entry_id;
 
-        div().flex_1().min_h_0().bg(p.bg_app).py_1().child(
+        div().flex_1().min_h_0().bg(p.bg_app).py_0p5().child(
             uniform_list(
                 "serial-terminal-rows",
                 row_count,
-                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                cx.processor(move |this, range: Range<usize>, _window, cx| {
                     let mut elements = Vec::with_capacity(range.len());
                     for ix in range {
                         let Some(row) = this.display_rows.get(ix) else {
@@ -2398,94 +3156,88 @@ impl SerialWorkspace {
                         };
                         let entry_id = row.entry_id;
                         let is_selected = selected_id == Some(entry_id);
-                        let (tag_color, tag_bg, body_color) = match row.kind {
-                            EntryKind::Rx => (p.rx, p.rx_bg, p.text_primary),
-                            EntryKind::Tx => (p.tx, p.tx_bg, p.tx),
-                            EntryKind::System => (p.sys, gpui::transparent_black(), p.sys),
+                        let (tag_color, body_color) = match row.kind {
+                            EntryKind::Rx => (p.rx, p.text_primary),
+                            EntryKind::Tx => (p.tx, p.tx),
+                            EntryKind::System => (p.sys, p.sys),
                         };
 
-                        let row_el = div()
-                            .id(("log-row", ix))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .w_full()
-                            .h(px(22.))
-                            .px_3()
-                            .overflow_hidden()
-                            .font_family(platform_mono_font())
-                            .text_size(px(12.))
-                            .cursor_pointer()
-                            .bg(if is_selected {
-                                p.bg_selected
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .hover(move |s| {
-                                if is_selected {
-                                    s.bg(p.bg_selected)
+                        elements.push(
+                            div()
+                                .id(("log-row", ix))
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .w_full()
+                                .h(px(19.))
+                                .px_2p5()
+                                .overflow_hidden()
+                                .font_family(platform_mono_font())
+                                .text_size(px(12.))
+                                .cursor_pointer()
+                                .bg(if is_selected {
+                                    p.bg_selected
                                 } else {
-                                    s.bg(p.bg_hover)
-                                }
-                            })
-                            .on_click(cx.listener(move |ws, _, _, cx| {
-                                if ws.selected_entry_id == Some(entry_id) {
-                                    ws.selected_entry_id = None;
-                                } else {
-                                    ws.selected_entry_id = Some(entry_id);
-                                }
-                                cx.notify();
-                            }))
-                            .when(show_ts, |el| {
-                                el.child(
-                                    div()
-                                        .w(px(88.))
-                                        .text_size(px(11.))
-                                        .text_color(p.text_muted)
-                                        .whitespace_nowrap()
-                                        .child(if row.is_continuation {
-                                            "            ".to_string()
-                                        } else {
-                                            row.timestamp.clone()
-                                        }),
-                                )
-                            })
-                            .when(show_dir, |el| {
-                                if row.is_continuation {
+                                    gpui::transparent_black()
+                                })
+                                .hover(move |s| {
+                                    if is_selected {
+                                        s.bg(p.bg_selected)
+                                    } else {
+                                        s.bg(p.bg_hover)
+                                    }
+                                })
+                                .on_click(cx.listener(move |ws, _, _, cx| {
+                                    ws.selected_entry_id = if ws.selected_entry_id == Some(entry_id)
+                                    {
+                                        None
+                                    } else {
+                                        Some(entry_id)
+                                    };
+                                    cx.notify();
+                                }))
+                                .when(show_ts, |el| {
                                     el.child(
                                         div()
-                                            .w(px(32.))
+                                            .w(px(82.))
                                             .text_size(px(10.5))
                                             .text_color(p.text_muted)
-                                            .child(" ↳"),
+                                            .whitespace_nowrap()
+                                            .child(if row.is_continuation {
+                                                String::new()
+                                            } else {
+                                                row.timestamp.clone()
+                                            }),
                                     )
-                                } else {
+                                })
+                                .when(show_dir, |el| {
                                     el.child(
                                         div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .w(px(32.))
-                                            .h(px(16.))
-                                            .rounded(px(2.))
-                                            .bg(tag_bg)
-                                            .text_size(px(10.))
-                                            .text_color(tag_color)
-                                            .child(row.kind.tag()),
+                                            .w(px(26.))
+                                            .text_size(px(10.5))
+                                            .text_color(if row.is_continuation {
+                                                p.text_muted
+                                            } else {
+                                                tag_color
+                                            })
+                                            .whitespace_nowrap()
+                                            .child(if row.is_continuation {
+                                                "↳"
+                                            } else {
+                                                row.kind.tag()
+                                            }),
                                     )
-                                }
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(body_color)
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .child(row.text.clone()),
-                            );
-
-                        elements.push(row_el);
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(body_color)
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .child(row.text.clone()),
+                                ),
+                        );
                     }
                     elements
                 }),
@@ -2496,6 +3248,11 @@ impl SerialWorkspace {
     }
 
     fn render_selected_frame_inspector(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.config.work_mode == WorkMode::Terminal
+            && self.config.display_mode != DisplayMode::Hex
+        {
+            return None;
+        }
         let selected_id = self.selected_entry_id?;
         let entry = self
             .log_buffer
@@ -2510,13 +3267,13 @@ impl SerialWorkspace {
         } else {
             format_hex_upper(&entry.bytes)
         };
-        let ascii_str = if entry.bytes.is_empty() {
+        let txt_str = if entry.bytes.is_empty() {
             entry.note.clone().unwrap_or_default()
         } else {
-            format_ascii_clean(&entry.bytes, true)
+            format_text_encoded(&entry.bytes, self.config.encoding, true)
         };
-        let hex_for_copy = hex_str.clone();
-        let ascii_for_copy = ascii_str.clone();
+        let hex_cp = hex_str.clone();
+        let txt_cp = txt_str.clone();
 
         Some(
             div()
@@ -2524,13 +3281,13 @@ impl SerialWorkspace {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .px_3()
-                .h(px(30.))
-                .bg(p.bg_header)
+                .px_2p5()
+                .h(px(25.))
+                .bg(p.bg_panel)
                 .border_t_1()
                 .border_color(p.border)
                 .font_family(platform_mono_font())
-                .text_size(px(11.5))
+                .text_size(px(11.))
                 .child(
                     div()
                         .flex()
@@ -2540,13 +3297,12 @@ impl SerialWorkspace {
                         .flex_1()
                         .child(
                             div()
-                                .text_color(p.accent_hover)
+                                .text_color(p.text_primary)
                                 .whitespace_nowrap()
                                 .child(format!(
-                                    "#{} {} [{} · {} B]",
+                                    "#{} {} ({} B)",
                                     entry.id,
                                     entry.kind.tag(),
-                                    entry.format_time(),
                                     entry.bytes.len()
                                 )),
                         )
@@ -2554,7 +3310,7 @@ impl SerialWorkspace {
                             div()
                                 .text_color(p.text_secondary)
                                 .truncate()
-                                .child(format!("HEX: {hex_str}  |  ASCII: {ascii_str}")),
+                                .child(format!("{hex_str}  |  {txt_str}")),
                         ),
                 )
                 .child(
@@ -2563,48 +3319,31 @@ impl SerialWorkspace {
                         .items_center()
                         .gap_1()
                         .child(
-                            flat_button(
-                                "btn-copy-hex",
-                                "Copy HEX",
-                                ButtonVariant::Secondary,
-                                false,
-                                p,
-                            )
-                            .h(px(22.))
-                            .text_size(px(10.5))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            flat_button("insp-cp-hex", "HEX", ButtonVariant::Secondary, false, p)
+                                .h(px(19.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
-                                        hex_for_copy.clone(),
+                                        hex_cp.clone(),
                                     ));
-                                    this.set_status("Copied frame HEX to clipboard.", false);
+                                    this.set_status("Copied HEX.", false);
                                     cx.notify();
-                                },
-                            )),
+                                })),
                         )
                         .child(
-                            flat_button(
-                                "btn-copy-ascii",
-                                "Copy ASCII",
-                                ButtonVariant::Secondary,
-                                false,
-                                p,
-                            )
-                            .h(px(22.))
-                            .text_size(px(10.5))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            flat_button("insp-cp-txt", "TXT", ButtonVariant::Secondary, false, p)
+                                .h(px(19.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
-                                        ascii_for_copy.clone(),
+                                        txt_cp.clone(),
                                     ));
-                                    this.set_status("Copied frame ASCII to clipboard.", false);
+                                    this.set_status("Copied text.", false);
                                     cx.notify();
-                                },
-                            )),
+                                })),
                         )
                         .child(
-                            flat_button("btn-close-insp", "×", ButtonVariant::Ghost, false, p)
-                                .h(px(22.))
+                            flat_button("insp-close", "×", ButtonVariant::Ghost, false, p)
+                                .h(px(19.))
+                                .px_1()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.selected_entry_id = None;
                                     cx.notify();
@@ -2614,56 +3353,33 @@ impl SerialWorkspace {
         )
     }
 
-    fn render_tx_composer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Row 3: Single 34px Compact Send & Periodic Timer Bar
+    fn render_compact_send_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
+        let t = self.i18n();
         let is_hex = self.config.tx_mode == TxMode::Hex;
+        let eol_open = self.active_menu == ActiveMenu::LineEnding;
         let crc_open = self.active_menu == ActiveMenu::Checksum;
         let hist_open = self.active_menu == ActiveMenu::History;
 
         let raw_tx = self.tx_input.read(cx).text().to_string();
-        let preview_result = build_tx_payload(
+        let valid_payload = build_tx_payload_encoded(
             &raw_tx,
             self.config.tx_mode,
+            self.config.encoding,
             self.config.line_ending,
             self.config.checksum,
             self.config.unescape_ascii,
-        );
-
-        let (preview_text, preview_color) = match &preview_result {
-            Ok(bytes) if raw_tx.is_empty() => (
-                format!(
-                    "Mode: {} · CRC: {}{}",
-                    self.config.tx_mode.label(),
-                    self.config.checksum.label(),
-                    if is_hex {
-                        String::new()
-                    } else {
-                        format!(" · EOL: {}", self.config.line_ending.short_label())
-                    }
-                ),
-                p.text_muted,
-            ),
-            Ok(bytes) => {
-                let hex_preview = if bytes.len() > 24 {
-                    format!("{} ...", format_hex_upper(&bytes[..24]))
-                } else {
-                    format_hex_upper(bytes)
-                };
-                (
-                    format!("Frame ready ({} B): {}", bytes.len(), hex_preview),
-                    p.text_secondary,
-                )
-            }
-            Err(err) => (format!("Validation: {err}"), p.danger_hover),
-        };
+        )
+        .is_ok();
 
         div()
             .flex()
             .flex_col()
-            .bg(p.bg_panel)
+            .bg(p.bg_header)
             .border_t_1()
             .border_color(p.border)
-            // Optional active file transfer progress strip
+            // Active file transfer slim progress strip (only while transferring)
             .when_some(self.file_transfer.clone(), |el, ft| {
                 let pct = if ft.total_bytes > 0 {
                     (ft.sent_bytes * 100) / ft.total_bytes
@@ -2675,110 +3391,86 @@ impl SerialWorkspace {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .px_3()
-                        .h(px(26.))
+                        .px_2p5()
+                        .h(px(22.))
                         .bg(p.bg_selected)
                         .border_b_1()
                         .border_color(p.border)
-                        .text_size(px(11.5))
+                        .text_size(px(11.))
                         .text_color(p.text_primary)
                         .child(format!(
-                            "Sending '{}': {} / {} bytes ({pct}%)",
+                            "{}: {} / {} B ({pct}%)",
                             ft.file_name, ft.sent_bytes, ft.total_bytes
                         ))
                         .child(
                             flat_button(
                                 "btn-cancel-file",
-                                "Cancel",
+                                t.cancel(),
                                 ButtonVariant::Danger,
                                 false,
                                 p,
                             )
-                            .h(px(20.))
-                            .text_size(px(10.5))
+                            .h(px(18.))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cancel_file_transfer(cx);
                             })),
                         ),
                 )
             })
-            // TX options toolbar
+            // Single-row compact send + periodic timer bar
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_3()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(p.border)
+                    .gap(px(4.))
+                    .px_2()
+                    .py(px(5.))
+                    // [Text | HEX]
+                    .child(
+                        segmented_track(p)
+                            .child(
+                                segmented_item("tx-txt", t.view_text(), !is_hex, false, p)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.config.tx_mode = TxMode::Ascii;
+                                        let ph =
+                                            Self::tx_placeholder_for(TxMode::Ascii, this.i18n());
+                                        let cur = this.tx_input.read(cx).text().to_string();
+                                        this.tx_input.update(cx, |i, cx| i.set_placeholder(ph, cx));
+                                        this.sync_tx_validation_border(&cur, cx);
+                                        this.persist_config();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(segmented_item("tx-hex", "HEX", is_hex, false, p).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.config.tx_mode = TxMode::Hex;
+                                    let ph = Self::tx_placeholder_for(TxMode::Hex, this.i18n());
+                                    let cur = this.tx_input.read(cx).text().to_string();
+                                    this.tx_input.update(cx, |i, cx| i.set_placeholder(ph, cx));
+                                    this.sync_tx_validation_border(&cur, cx);
+                                    this.persist_config();
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    // Main single-line TX input
                     .child(
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            // ASCII | HEX
-                            .children([TxMode::Ascii, TxMode::Hex].iter().enumerate().map(
-                                |(ix, &m)| {
-                                    let active = self.config.tx_mode == m;
-                                    flat_button(
-                                        ("tx-mode", ix),
-                                        m.label(),
-                                        if active {
-                                            ButtonVariant::ActiveToggle
-                                        } else {
-                                            ButtonVariant::Secondary
-                                        },
-                                        false,
-                                        p,
-                                    )
-                                    .h(px(24.))
-                                    .text_size(px(11.))
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.config.tx_mode = m;
-                                            let ph = Self::tx_placeholder_for(m);
-                                            this.tx_input
-                                                .update(cx, |i, cx| i.set_placeholder(ph, cx));
-                                            this.persist_config();
-                                            cx.notify();
-                                        },
-                                    ))
-                                },
-                            ))
-                            .child(div().w(px(1.)).h(px(14.)).mx_0p5().bg(p.border))
-                            // Line ending pills (disabled in HEX mode so binary packets stay pure)
-                            .children(LineEnding::ALL.iter().enumerate().map(|(ix, &le)| {
-                                let active = !is_hex && self.config.line_ending == le;
-                                flat_button(
-                                    ("tx-eol", ix),
-                                    le.short_label(),
-                                    if active {
-                                        ButtonVariant::ActiveToggle
-                                    } else {
-                                        ButtonVariant::Secondary
-                                    },
-                                    is_hex,
-                                    p,
-                                )
-                                .h(px(24.))
-                                .text_size(px(11.))
-                                .when(!is_hex, |b| {
-                                    b.on_click(cx.listener(move |this, _, _, cx| {
-                                        this.config.line_ending = le;
-                                        this.persist_config();
-                                        cx.notify();
-                                    }))
-                                })
-                            }))
+                            .flex_1()
+                            .min_w(px(140.))
+                            .h(px(24.))
+                            .child(self.tx_input.clone()),
+                    )
+                    // EOL dropdown (compact pill instead of 4 separate buttons!)
+                    .child(
+                        div()
+                            .relative()
                             .child(
                                 flat_button(
-                                    "btn-tx-esc",
-                                    "Esc",
-                                    if !is_hex && self.config.unescape_ascii {
+                                    "btn-eol-menu",
+                                    format!("{} ▾", self.config.line_ending.short_label()),
+                                    if eol_open {
                                         ButtonVariant::ActiveToggle
                                     } else {
                                         ButtonVariant::Secondary
@@ -2786,623 +3478,350 @@ impl SerialWorkspace {
                                     is_hex,
                                     p,
                                 )
+                                .debug_selector(|| "btn-eol-menu".to_string())
                                 .h(px(24.))
-                                .text_size(px(11.))
-                                .when(!is_hex, |b| {
+                                .when(!is_hex && !eol_open, |b| {
                                     b.on_click(cx.listener(|this, _, _, cx| {
-                                        this.config.unescape_ascii = !this.config.unescape_ascii;
-                                        this.persist_config();
-                                        cx.notify();
+                                        this.toggle_menu(ActiveMenu::LineEnding, cx);
                                     }))
                                 }),
                             )
-                            .child(div().w(px(1.)).h(px(14.)).mx_0p5().bg(p.border))
-                            // Checksum / CRC dropdown (opens upward above TX composer)
-                            .child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        flat_button(
-                                            "btn-crc-menu",
-                                            format!("{} ▾", self.config.checksum.short_label()),
-                                            if crc_open
-                                                || self.config.checksum != ChecksumAlgo::None
-                                            {
-                                                ButtonVariant::ActiveToggle
-                                            } else {
-                                                ButtonVariant::Secondary
-                                            },
-                                            false,
-                                            p,
-                                        )
-                                        .debug_selector(|| "btn-crc-menu".to_string())
-                                        .h(px(24.))
-                                        .text_size(px(11.))
-                                        .when(
-                                            !crc_open,
-                                            |b| {
-                                                b.on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_menu(ActiveMenu::Checksum, cx);
+                            .when(eol_open && !is_hex, |wrap| {
+                                let list = div()
+                                    .flex()
+                                    .flex_col()
+                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                        this.active_menu = ActiveMenu::None;
+                                        cx.notify();
+                                    }))
+                                    .children(LineEnding::ALL.iter().enumerate().map(
+                                        |(ix, &le)| {
+                                            let sel = self.config.line_ending == le;
+                                            div()
+                                                .id(("eol-opt", ix))
+                                                .px_2p5()
+                                                .py_1()
+                                                .cursor_pointer()
+                                                .text_size(px(11.5))
+                                                .text_color(p.text_primary)
+                                                .bg(if sel {
+                                                    p.bg_selected
+                                                } else {
+                                                    gpui::transparent_black()
+                                                })
+                                                .hover(move |s| s.bg(p.bg_hover))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.config.line_ending = le;
+                                                    this.active_menu = ActiveMenu::None;
+                                                    this.persist_config();
+                                                    cx.notify();
                                                 }))
-                                            },
-                                        ),
-                                    )
-                                    .when(crc_open, |wrap| {
-                                        let list = div()
-                                            .flex()
-                                            .flex_col()
-                                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                                this.active_menu = ActiveMenu::None;
-                                                cx.notify();
-                                            }))
-                                            .children(ChecksumAlgo::ALL.iter().enumerate().map(
-                                                |(ix, &algo)| {
-                                                    let selected = self.config.checksum == algo;
-                                                    div()
-                                                        .id(("crc-opt", ix))
-                                                        .px_2p5()
-                                                        .py_1()
-                                                        .cursor_pointer()
-                                                        .text_size(px(12.))
-                                                        .text_color(p.text_primary)
-                                                        .bg(if selected {
-                                                            p.bg_selected
-                                                        } else {
-                                                            gpui::transparent_black()
-                                                        })
-                                                        .hover(move |s| s.bg(p.bg_hover))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.config.checksum = algo;
-                                                                this.active_menu = ActiveMenu::None;
-                                                                this.persist_config();
-                                                                cx.notify();
-                                                            },
-                                                        ))
-                                                        .child(algo.label())
-                                                },
-                                            ));
-                                        wrap.child(div().absolute().left_0().bottom_full().child(
-                                            floating_menu("crc-menu", 190., 240., true, p, list),
-                                        ))
-                                    }),
-                            ),
+                                                .child(le.label())
+                                        },
+                                    ));
+                                wrap.child(
+                                    div().absolute().left_0().bottom_full().child(floating_menu(
+                                        "eol-menu", 120., 160., true, p, list,
+                                    )),
+                                )
+                            }),
                     )
-                    // Right side of TX options: Periodic Auto-Send + History + Send File
+                    // CRC dropdown (opens upward)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .w(px(64.))
-                                    .h(px(24.))
-                                    .child(self.periodic_input.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(p.text_muted)
-                                    .mr_0p5()
-                                    .child("ms"),
-                            )
+                            .relative()
                             .child(
                                 flat_button(
-                                    "btn-periodic",
-                                    if self.periodic_active {
-                                        "Stop Timer"
-                                    } else {
-                                        "Auto-Send"
-                                    },
-                                    if self.periodic_active {
-                                        ButtonVariant::Warning
+                                    "btn-crc-menu",
+                                    format!("{} ▾", self.config.checksum.short_label()),
+                                    if crc_open || self.config.checksum != ChecksumAlgo::None {
+                                        ButtonVariant::ActiveToggle
                                     } else {
                                         ButtonVariant::Secondary
                                     },
                                     false,
                                     p,
                                 )
+                                .debug_selector(|| "btn-crc-menu".to_string())
                                 .h(px(24.))
-                                .text_size(px(11.))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.toggle_periodic_send(cx);
-                                    },
-                                )),
+                                .when(!crc_open, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_menu(ActiveMenu::Checksum, cx);
+                                    }))
+                                }),
                             )
-                            .child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        flat_button(
-                                            "btn-history-menu",
-                                            "History ▾",
-                                            if hist_open {
-                                                ButtonVariant::ActiveToggle
-                                            } else {
-                                                ButtonVariant::Secondary
-                                            },
-                                            self.config.tx_history.is_empty(),
-                                            p,
-                                        )
-                                        .h(px(24.))
-                                        .text_size(px(11.))
-                                        .when(
-                                            !self.config.tx_history.is_empty() && !hist_open,
-                                            |b| {
-                                                b.on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_menu(ActiveMenu::History, cx);
-                                                }))
-                                            },
-                                        ),
-                                    )
-                                    .when(
-                                        hist_open && !self.config.tx_history.is_empty(),
-                                        |wrap| {
-                                            let list = div()
-                                                .flex()
-                                                .flex_col()
-                                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            .when(crc_open, |wrap| {
+                                let list = div()
+                                    .flex()
+                                    .flex_col()
+                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                        this.active_menu = ActiveMenu::None;
+                                        cx.notify();
+                                    }))
+                                    .children(ChecksumAlgo::ALL.iter().enumerate().map(
+                                        |(ix, &algo)| {
+                                            let sel = self.config.checksum == algo;
+                                            div()
+                                                .id(("crc-opt", ix))
+                                                .px_2p5()
+                                                .py_1()
+                                                .cursor_pointer()
+                                                .text_size(px(11.5))
+                                                .text_color(p.text_primary)
+                                                .bg(if sel {
+                                                    p.bg_selected
+                                                } else {
+                                                    gpui::transparent_black()
+                                                })
+                                                .hover(move |s| s.bg(p.bg_hover))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.config.checksum = algo;
                                                     this.active_menu = ActiveMenu::None;
+                                                    this.persist_config();
                                                     cx.notify();
                                                 }))
-                                                .children(
-                                                    self.config.tx_history.iter().enumerate().map(
-                                                        |(ix, item)| {
-                                                            let val = item.clone();
-                                                            div()
-                                                                .id(("hist-opt", ix))
-                                                                .px_2p5()
-                                                                .py_1()
-                                                                .cursor_pointer()
-                                                                .font_family(platform_mono_font())
-                                                                .text_size(px(11.5))
-                                                                .text_color(p.text_primary)
-                                                                .truncate()
-                                                                .hover(move |s| s.bg(p.bg_hover))
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        let chosen = val.clone();
-                                                                        this.tx_input.update(
-                                                                            cx,
-                                                                            |i, cx| {
-                                                                                i.set_text(
-                                                                                    chosen, cx,
-                                                                                );
-                                                                            },
-                                                                        );
-                                                                        this.active_menu =
-                                                                            ActiveMenu::None;
-                                                                        cx.notify();
-                                                                    },
-                                                                ))
-                                                                .child(item.clone())
-                                                        },
-                                                    ),
-                                                );
-                                            wrap.child(
-                                                div().absolute().left_0().bottom_full().child(
-                                                    floating_menu(
-                                                        "hist-menu",
-                                                        260.,
-                                                        220.,
-                                                        true,
-                                                        p,
-                                                        list,
-                                                    ),
-                                                ),
-                                            )
+                                                .child(algo.label())
                                         },
-                                    ),
-                            )
+                                    ));
+                                wrap.child(
+                                    div()
+                                        .absolute()
+                                        .right_0()
+                                        .bottom_full()
+                                        .child(floating_menu(
+                                            "crc-menu", 185., 230., true, p, list,
+                                        )),
+                                )
+                            }),
+                    )
+                    // Periodic Auto-Send: [Loop/定时] + [1000] ms
+                    .child(
+                        flat_button(
+                            "btn-periodic",
+                            t.timer_loop(),
+                            if self.periodic_active {
+                                ButtonVariant::Warning
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            false,
+                            p,
+                        )
+                        .debug_selector(|| "btn-periodic".to_string())
+                        .h(px(24.))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_periodic_send(cx))),
+                    )
+                    .child(
+                        div()
+                            .w(px(50.))
+                            .h(px(24.))
+                            .child(self.periodic_input.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(p.text_muted)
+                            .child("ms"),
+                    )
+                    // History upward menu
+                    .child(
+                        div()
+                            .relative()
                             .child(
                                 flat_button(
-                                    "btn-send-file",
-                                    "Send File…",
-                                    ButtonVariant::Secondary,
-                                    !self.connection.is_open() || self.file_transfer.is_some(),
+                                    "btn-history-menu",
+                                    format!("{} ▾", t.history()),
+                                    if hist_open {
+                                        ButtonVariant::ActiveToggle
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    self.config.tx_history.is_empty(),
                                     p,
                                 )
                                 .h(px(24.))
-                                .text_size(px(11.))
                                 .when(
-                                    self.connection.is_open() && self.file_transfer.is_none(),
+                                    !self.config.tx_history.is_empty() && !hist_open,
                                     |b| {
                                         b.on_click(cx.listener(|this, _, _, cx| {
-                                            this.prompt_and_send_file(cx);
+                                            this.toggle_menu(ActiveMenu::History, cx);
                                         }))
                                     },
                                 ),
-                            ),
-                    ),
-            )
-            // TX Input Row + SEND button
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_2()
-                    .pb_1()
-                    .child(div().flex_1().h(px(32.)).child(self.tx_input.clone()))
+                            )
+                            .when(hist_open && !self.config.tx_history.is_empty(), |wrap| {
+                                let list = div()
+                                    .flex()
+                                    .flex_col()
+                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                        this.active_menu = ActiveMenu::None;
+                                        cx.notify();
+                                    }))
+                                    .children(self.config.tx_history.iter().enumerate().map(
+                                        |(ix, item)| {
+                                            let val = item.clone();
+                                            div()
+                                                .id(("hist-opt", ix))
+                                                .px_2p5()
+                                                .py_1()
+                                                .cursor_pointer()
+                                                .font_family(platform_mono_font())
+                                                .text_size(px(11.5))
+                                                .text_color(p.text_primary)
+                                                .truncate()
+                                                .hover(move |s| s.bg(p.bg_hover))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let chosen = val.clone();
+                                                    this.tx_input.update(cx, |i, cx| {
+                                                        i.set_text(chosen.clone(), cx);
+                                                    });
+                                                    this.sync_tx_validation_border(&chosen, cx);
+                                                    this.active_menu = ActiveMenu::None;
+                                                    cx.notify();
+                                                }))
+                                                .child(item.clone())
+                                        },
+                                    ));
+                                wrap.child(
+                                    div()
+                                        .absolute()
+                                        .right_0()
+                                        .bottom_full()
+                                        .child(floating_menu(
+                                            "hist-menu",
+                                            240.,
+                                            210.,
+                                            true,
+                                            p,
+                                            list,
+                                        )),
+                                )
+                            }),
+                    )
+                    // Send File button
+                    .child(
+                        flat_button(
+                            "btn-send-file",
+                            t.send_file(),
+                            ButtonVariant::Secondary,
+                            !self.connection.is_open() || self.file_transfer.is_some(),
+                            p,
+                        )
+                        .h(px(24.))
+                        .when(
+                            self.connection.is_open() && self.file_transfer.is_none(),
+                            |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| {
+                                    this.prompt_and_send_file(cx);
+                                }))
+                            },
+                        ),
+                    )
+                    // Primary SEND button
                     .child(
                         flat_button(
                             "btn-send-now",
-                            "Send",
+                            t.send(),
                             ButtonVariant::Primary,
-                            !self.connection.is_open() || preview_result.is_err(),
+                            !self.connection.is_open() || !valid_payload,
                             p,
                         )
                         .debug_selector(|| "btn-send-now".to_string())
-                        .w(px(76.))
-                        .h(px(32.))
-                        .text_size(px(12.5))
+                        .h(px(24.))
+                        .px_3()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.transmit_composer_payload(cx);
                         })),
                     ),
             )
-            // Live TX frame validation & byte preview strip
-            .child(
-                div()
-                    .px_3()
-                    .pb_1p5()
-                    .font_family(platform_mono_font())
-                    .text_size(px(11.))
-                    .text_color(preview_color)
-                    .truncate()
-                    .child(preview_text),
-            )
     }
 
-    fn render_quick_commands_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Row 4: Ultra-slim 21px Status & Micro-Signal Footer
+    fn render_micro_footer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
-        let editing_idx = self.editing_quick_idx;
-
-        div()
-            .flex()
-            .flex_col()
-            .w(px(254.))
-            .h_full()
-            .bg(p.bg_panel)
-            .border_l_1()
-            .border_color(p.border)
-            // Header
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .h(px(36.))
-                    .border_b_1()
-                    .border_color(p.border)
-                    .child(section_title("QUICK COMMANDS", p))
-                    .child(
-                        flat_button("btn-add-quick", "+ New", ButtonVariant::Secondary, false, p)
-                            .h(px(22.))
-                            .text_size(px(11.))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let next_n = this.config.quick_commands.len() + 1;
-                                this.config.quick_commands.push(QuickCommand {
-                                    name: format!("Preset {next_n}"),
-                                    payload: "AT".to_string(),
-                                    mode: TxMode::Ascii,
-                                    line_ending: LineEnding::CrLf,
-                                    checksum: ChecksumAlgo::None,
-                                });
-                                let new_idx = this.config.quick_commands.len() - 1;
-                                this.persist_config();
-                                this.editing_quick_idx = None;
-                                this.open_quick_editor(new_idx, cx);
-                            })),
-                    ),
-            )
-            // Scrollable list of quick commands
-            .child(
-                div()
-                    .id("quick-commands-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .children(
-                        self.config
-                            .quick_commands
-                            .iter()
-                            .enumerate()
-                            .map(|(idx, cmd)| {
-                                let is_editing = editing_idx == Some(idx);
-                                let badge = if cmd.checksum != ChecksumAlgo::None {
-                                    format!("{} · {}", cmd.mode.label(), cmd.checksum.label())
-                                } else if cmd.mode == TxMode::Ascii {
-                                    format!("ASCII · {}", cmd.line_ending.short_label())
-                                } else {
-                                    "HEX".to_string()
-                                };
-
-                                div()
-                                    .id(("quick-card", idx))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .p_2()
-                                    .rounded(px(3.))
-                                    .border_1()
-                                    .border_color(if is_editing {
-                                        p.border_focus
-                                    } else {
-                                        p.border
-                                    })
-                                    .bg(p.bg_surface)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.))
-                                                    .text_color(p.text_primary)
-                                                    .truncate()
-                                                    .child(cmd.name.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.))
-                                                    .text_color(p.text_muted)
-                                                    .whitespace_nowrap()
-                                                    .child(badge),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(platform_mono_font())
-                                            .text_size(px(11.))
-                                            .text_color(p.text_secondary)
-                                            .truncate()
-                                            .child(if cmd.payload.is_empty() {
-                                                "(empty)".to_string()
-                                            } else {
-                                                cmd.payload.clone()
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_1()
-                                            .mt_0p5()
-                                            .child(
-                                                flat_button(
-                                                    ("q-send", idx),
-                                                    "Send",
-                                                    ButtonVariant::Primary,
-                                                    false,
-                                                    p,
-                                                )
-                                                .flex_1()
-                                                .h(px(22.))
-                                                .text_size(px(11.))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.execute_quick_command(idx, cx);
-                                                })),
-                                            )
-                                            .child(
-                                                flat_button(
-                                                    ("q-edit", idx),
-                                                    if is_editing { "Close" } else { "Edit" },
-                                                    if is_editing {
-                                                        ButtonVariant::ActiveToggle
-                                                    } else {
-                                                        ButtonVariant::Secondary
-                                                    },
-                                                    false,
-                                                    p,
-                                                )
-                                                .h(px(22.))
-                                                .text_size(px(11.))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.open_quick_editor(idx, cx);
-                                                })),
-                                            )
-                                            .child(
-                                                flat_button(
-                                                    ("q-del", idx),
-                                                    "×",
-                                                    ButtonVariant::Ghost,
-                                                    false,
-                                                    p,
-                                                )
-                                                .h(px(22.))
-                                                .px_1p5()
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    if idx < this.config.quick_commands.len() {
-                                                        this.config.quick_commands.remove(idx);
-                                                        if this.editing_quick_idx == Some(idx) {
-                                                            this.editing_quick_idx = None;
-                                                        } else if let Some(ed) =
-                                                            this.editing_quick_idx
-                                                            && ed > idx
-                                                        {
-                                                            this.editing_quick_idx = Some(ed - 1);
-                                                        }
-                                                        this.persist_config();
-                                                        cx.notify();
-                                                    }
-                                                })),
-                                            ),
-                                    )
-                            }),
-                    ),
-            )
-            // Inline editor drawer when a Quick Command is selected for editing
-            .when_some(editing_idx, |el, idx| {
-                let Some(slot) = self.config.quick_commands.get(idx).cloned() else {
-                    return el;
-                };
-                el.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .p_2p5()
-                        .bg(p.bg_header)
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(section_title("EDIT MACRO SLOT", p))
-                        .child(div().h(px(26.)).child(self.quick_name_input.clone()))
-                        .child(div().h(px(26.)).child(self.quick_payload_input.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    flat_button(
-                                        "q-edit-mode",
-                                        slot.mode.label(),
-                                        ButtonVariant::Secondary,
-                                        false,
-                                        p,
-                                    )
-                                    .h(px(23.))
-                                    .text_size(px(11.))
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            if let Some(s) = this.config.quick_commands.get_mut(idx)
-                                            {
-                                                s.mode = match s.mode {
-                                                    TxMode::Ascii => TxMode::Hex,
-                                                    TxMode::Hex => TxMode::Ascii,
-                                                };
-                                                this.persist_config();
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    flat_button(
-                                        "q-edit-eol",
-                                        format!("EOL: {}", slot.line_ending.short_label()),
-                                        ButtonVariant::Secondary,
-                                        slot.mode == TxMode::Hex,
-                                        p,
-                                    )
-                                    .h(px(23.))
-                                    .text_size(px(11.))
-                                    .when(
-                                        slot.mode == TxMode::Ascii,
-                                        |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(s) =
-                                                    this.config.quick_commands.get_mut(idx)
-                                                {
-                                                    let pos = LineEnding::ALL
-                                                        .iter()
-                                                        .position(|&x| x == s.line_ending)
-                                                        .unwrap_or(0);
-                                                    s.line_ending = LineEnding::ALL
-                                                        [(pos + 1) % LineEnding::ALL.len()];
-                                                    this.persist_config();
-                                                    cx.notify();
-                                                }
-                                            }))
-                                        },
-                                    ),
-                                )
-                                .child(
-                                    flat_button(
-                                        "q-edit-crc",
-                                        slot.checksum.label(),
-                                        ButtonVariant::Secondary,
-                                        false,
-                                        p,
-                                    )
-                                    .flex_1()
-                                    .h(px(23.))
-                                    .text_size(px(10.5))
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            if let Some(s) = this.config.quick_commands.get_mut(idx)
-                                            {
-                                                let pos = ChecksumAlgo::ALL
-                                                    .iter()
-                                                    .position(|&x| x == s.checksum)
-                                                    .unwrap_or(0);
-                                                s.checksum = ChecksumAlgo::ALL
-                                                    [(pos + 1) % ChecksumAlgo::ALL.len()];
-                                                this.persist_config();
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
-                                ),
-                        ),
-                )
-            })
-    }
-
-    fn render_status_footer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette();
+        let t = self.i18n();
         let status_fg = if self.status_is_error {
-            p.danger_hover
+            p.danger
         } else {
             p.text_secondary
+        };
+
+        let dot_color = match self.connection {
+            ConnectionState::Connected => p.success,
+            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => p.warning,
+            ConnectionState::Disconnected => p.text_muted.opacity(0.45),
         };
 
         div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_3()
-            .px_3()
-            .h(px(26.))
+            .gap_2()
+            .px_2p5()
+            .h(px(21.))
             .bg(p.bg_header)
             .border_t_1()
             .border_color(p.border)
-            .text_size(px(11.))
+            .text_size(px(10.5))
             .child(
                 div()
-                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
                     .min_w_0()
-                    .text_color(status_fg)
-                    .truncate()
-                    .child(self.status_message.clone()),
+                    .flex_1()
+                    .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
+                    .child(
+                        div()
+                            .text_color(status_fg)
+                            .truncate()
+                            .child(self.status_message.clone()),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .font_family(platform_mono_font())
                     .text_color(p.text_secondary)
                     .whitespace_nowrap()
+                    // Clickable DTR / RTS + live CTS / DSR micro dots
+                    .child(
+                        signal_pill("pin-dtr", "DTR", self.dtr_level, true, p)
+                            .debug_selector(|| "pin-dtr".to_string())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_dtr(cx))),
+                    )
+                    .child(
+                        signal_pill("pin-rts", "RTS", self.rts_level, true, p)
+                            .debug_selector(|| "pin-rts".to_string())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_rts(cx))),
+                    )
+                    .child(signal_pill(
+                        "line-cts",
+                        "CTS",
+                        self.modem_lines.cts,
+                        false,
+                        p,
+                    ))
+                    .child(signal_pill(
+                        "line-dsr",
+                        "DSR",
+                        self.modem_lines.dsr,
+                        false,
+                        p,
+                    ))
+                    .child(div().w(px(1.)).h(px(11.)).bg(p.border))
                     .child(format!(
-                        "RX {} ({} B / {} pkt)",
-                        format_rate(self.rx_rate_bps),
+                        "RX {} ({})",
                         self.log_buffer.rx_bytes,
-                        self.log_buffer.rx_frames
+                        format_rate(self.rx_rate_bps)
                     ))
-                    .child(format!(
-                        "TX {} ({} B / {} pkt)",
-                        format_rate(self.tx_rate_bps),
-                        self.log_buffer.tx_bytes,
-                        self.log_buffer.tx_frames
-                    ))
+                    .child(format!("TX {}", self.log_buffer.tx_bytes))
                     .child(
                         div()
                             .id("btn-reset-counters")
-                            .px_1p5()
-                            .py_0p5()
+                            .px_1()
                             .rounded(px(2.))
                             .cursor_pointer()
                             .text_color(p.text_muted)
@@ -3413,19 +3832,19 @@ impl SerialWorkspace {
                                 this.last_tx_bytes_sample = 0;
                                 this.rx_rate_bps = 0.0;
                                 this.tx_rate_bps = 0.0;
-                                this.set_status("Reset RX/TX byte and packet counters.", false);
                                 cx.notify();
                             }))
-                            .child("Reset"),
+                            .child(t.reset()),
                     ),
             )
     }
 }
 
 impl Render for SerialWorkspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
         let inspector = self.render_selected_frame_inspector(cx);
+        let viewport = self.render_main_viewport(window, cx);
 
         div()
             .id("serial-workspace-root")
@@ -3436,7 +3855,7 @@ impl Render for SerialWorkspace {
             .size_full()
             .bg(p.bg_app)
             .text_color(p.text_primary)
-            // Keyboard actions
+            // Global keyboard actions
             .on_action(cx.listener(|this, _: &ToggleConnection, _, cx| {
                 this.toggle_connection(cx);
             }))
@@ -3461,39 +3880,35 @@ impl Render for SerialWorkspace {
             .on_action(cx.listener(|this, _: &ToggleThemeMode, _, cx| {
                 this.toggle_theme(cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleLanguage, _, cx| {
+                this.toggle_language(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchWorkMode, window, cx| {
+                let next = match this.config.work_mode {
+                    WorkMode::Direct => WorkMode::Terminal,
+                    WorkMode::Terminal => WorkMode::Direct,
+                };
+                this.set_work_mode(next, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CloseActiveMenu, _, cx| {
                 this.active_menu = ActiveMenu::None;
                 cx.notify();
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|_this, _, _window, _cx| {}))
-            // 1. Header bar
-            .child(self.render_top_header(cx))
-            // 2. Main 3-pane body
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .overflow_hidden()
-                    .child(self.render_left_sidebar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_monitor_toolbar(cx))
-                            .child(self.render_terminal_log(cx))
-                            .when_some(inspector, |el, insp| el.child(insp))
-                            .child(self.render_tx_composer(cx)),
-                    )
-                    .when(self.config.show_quick_panel, |el| {
-                        el.child(self.render_quick_commands_sidebar(cx))
-                    }),
-            )
-            // 3. Bottom status bar
-            .child(self.render_status_footer(cx))
+            // 1. Compact 34px Top Control Bar
+            .child(self.render_top_bar(cx))
+            // 2. Slim 28px Sub-Toolbar
+            .child(self.render_sub_toolbar(cx))
+            // 3. Optional 1-line Quick Macro Chip Strip
+            .when(self.config.show_quick_panel, |el| {
+                el.child(self.render_macro_chip_strip(cx))
+            })
+            // 4. Full-width Serial Viewport (Terminal TTY or Framed Log)
+            .child(viewport)
+            // 5. Optional Selected Frame Inspector Strip
+            .when_some(inspector, |el, insp| el.child(insp))
+            // 6. Compact 34px Send & Periodic Timer Bar
+            .child(self.render_compact_send_bar(cx))
+            // 7. Micro 21px Status Footer
+            .child(self.render_micro_footer(cx))
     }
 }

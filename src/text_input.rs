@@ -96,6 +96,7 @@ pub struct FlatTextInput {
     scroll_x: Pixels,
     is_selecting: bool,
     monospace: bool,
+    invalid: bool,
     palette: Palette,
 }
 
@@ -123,7 +124,15 @@ impl FlatTextInput {
             scroll_x: px(0.),
             is_selecting: false,
             monospace,
+            invalid: false,
             palette,
+        }
+    }
+
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid != invalid {
+            self.invalid = invalid;
+            cx.notify();
         }
     }
 
@@ -844,7 +853,9 @@ impl Render for FlatTextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
         let palette = self.palette;
-        let border_color = if focused {
+        let border_color = if self.invalid {
+            palette.danger
+        } else if focused {
             palette.border_focus
         } else {
             palette.border
@@ -855,7 +866,7 @@ impl Render for FlatTextInput {
             .items_center()
             .w_full()
             .h_full()
-            .px_2()
+            .px(px(6.))
             .bg(palette.bg_surface)
             .border_1()
             .border_color(border_color)
@@ -865,8 +876,8 @@ impl Render for FlatTextInput {
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
             .text_color(palette.text_primary)
-            .text_size(px(12.5))
-            .line_height(px(18.))
+            .text_size(px(11.5))
+            .line_height(px(16.))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::delete_word_left))

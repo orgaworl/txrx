@@ -1,14 +1,13 @@
-//! Reusable flat, minimalist UI primitives and display-row formatting helpers.
+//! Compact, flat monochrome UI primitives and uniform-height display row builders.
 
 use crate::framing::{EntryKind, LogEntry};
-use crate::protocol::DisplayMode;
+use crate::protocol::{CharEncoding, DisplayMode};
 use crate::theme::Palette;
 use gpui::{
     Corner, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, anchored, deferred, div, point, px,
 };
 
-/// Visual style variants for flat utilitarian buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
     Secondary,
@@ -19,7 +18,7 @@ pub enum ButtonVariant {
     Ghost,
 }
 
-/// Renders a crisp, flat 1px-bordered button without heavy shadows or gradients.
+/// Compact 1px-bordered flat control button (`22px` default height).
 pub fn flat_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -44,19 +43,19 @@ pub fn flat_button(
             palette.danger,
             palette.danger_hover,
             palette.danger,
-            palette.accent_fg,
+            gpui::white(),
         ),
         ButtonVariant::Warning => (
             palette.warning,
             palette.warning,
             palette.warning,
-            palette.accent_fg,
+            gpui::white(),
         ),
         ButtonVariant::ActiveToggle => (
-            palette.bg_selected,
-            palette.bg_selected,
-            palette.border_focus,
-            palette.text_primary,
+            palette.accent,
+            palette.accent_hover,
+            palette.accent,
+            palette.accent_fg,
         ),
         ButtonVariant::Ghost => (
             gpui::transparent_black(),
@@ -71,18 +70,18 @@ pub fn flat_button(
         .flex()
         .items_center()
         .justify_center()
-        .px_2()
-        .h(px(26.))
+        .px(px(7.))
+        .h(px(22.))
         .rounded(px(3.))
         .border_1()
         .border_color(border)
         .bg(bg)
         .text_color(if disabled { palette.text_muted } else { fg })
-        .text_size(px(12.))
+        .text_size(px(11.5))
         .whitespace_nowrap();
 
     if disabled {
-        el = el.opacity(0.55);
+        el = el.opacity(0.45);
     } else {
         el = el
             .cursor_pointer()
@@ -93,16 +92,67 @@ pub fn flat_button(
     el.child(label.into())
 }
 
-/// Renders an uppercase flat section header label.
-pub fn section_title(label: &'static str, palette: Palette) -> Div {
+/// Recessed segmented control track wrapping 2+ joined options cleanly.
+pub fn segmented_track(palette: Palette) -> Div {
     div()
-        .text_size(px(10.5))
-        .text_color(palette.text_muted)
-        .whitespace_nowrap()
-        .child(label)
+        .flex()
+        .items_center()
+        .p(px(1.5))
+        .gap(px(1.))
+        .h(px(24.))
+        .rounded(px(4.))
+        .bg(palette.bg_track)
+        .border_1()
+        .border_color(palette.border)
 }
 
-/// Renders a compact modem signal badge (interactive for DTR/RTS, read-only for CTS/DSR/CD/RI).
+/// Single option pill inside a [`segmented_track`].
+pub fn segmented_item(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    disabled: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let mut item = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(7.))
+        .h_full()
+        .rounded(px(2.5))
+        .text_size(px(11.))
+        .whitespace_nowrap()
+        .bg(if active {
+            palette.seg_active_bg
+        } else {
+            gpui::transparent_black()
+        })
+        .text_color(if disabled {
+            palette.text_muted
+        } else if active {
+            palette.seg_active_fg
+        } else {
+            palette.text_secondary
+        });
+
+    if disabled {
+        item = item.opacity(0.45);
+    } else {
+        item = item.cursor_pointer().hover(move |s| {
+            if active {
+                s.bg(palette.seg_active_bg)
+            } else {
+                s.text_color(palette.text_primary)
+            }
+        });
+    }
+
+    item.child(label.into())
+}
+
+/// Ultra-compact micro signal indicator for the footer or serial popover.
 pub fn signal_pill(
     id: impl Into<ElementId>,
     name: &'static str,
@@ -113,42 +163,29 @@ pub fn signal_pill(
     let dot_color = if active {
         palette.success
     } else {
-        palette.text_muted.opacity(0.45)
-    };
-    let border = if active {
-        palette.success.opacity(0.65)
-    } else {
-        palette.border
-    };
-    let bg = if active {
-        palette.rx_bg
-    } else {
-        palette.bg_surface
+        palette.text_muted.opacity(0.4)
     };
 
     let mut pill = div()
         .id(id)
         .flex()
         .items_center()
-        .gap_1()
-        .px(px(6.))
-        .h(px(22.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_size(px(11.))
+        .gap(px(3.))
+        .px(px(4.))
+        .h(px(16.))
+        .rounded(px(2.))
+        .text_size(px(10.5))
         .text_color(if active {
             palette.text_primary
         } else {
-            palette.text_secondary
+            palette.text_muted
         });
 
     if interactive {
         pill = pill.cursor_pointer().hover(move |s| s.bg(palette.bg_hover));
     }
 
-    pill.child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
+    pill.child(div().size(px(5.)).rounded(px(2.5)).bg(dot_color))
         .child(name)
 }
 
@@ -162,16 +199,16 @@ pub fn floating_menu(
     content: Div,
 ) -> impl IntoElement {
     let (corner, offset_y) = if open_upward {
-        (Corner::BottomLeft, px(-4.))
+        (Corner::BottomLeft, px(-3.))
     } else {
-        (Corner::TopLeft, px(4.))
+        (Corner::TopLeft, px(3.))
     };
 
     deferred(
         anchored()
             .anchor(corner)
             .offset(point(px(0.), offset_y))
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(px(6.))
             .child(
                 div()
                     .id(id)
@@ -180,7 +217,7 @@ pub fn floating_menu(
                     .w(px(width))
                     .max_h(px(max_height))
                     .overflow_y_scroll()
-                    .bg(palette.bg_panel)
+                    .bg(palette.bg_surface)
                     .border_1()
                     .border_color(palette.border_focus)
                     .rounded(px(4.))
@@ -202,10 +239,7 @@ pub struct DisplayRow {
     pub byte_len: usize,
 }
 
-/// Converts a [`LogEntry`] into one or more uniform-height [`DisplayRow`]s.
-///
-/// When `word_wrap` is enabled, long payloads are segmented cleanly on character boundaries
-/// at `wrap_chars` columns so `uniform_list` maintains strict constant row height with zero overlap.
+/// Converts a [`LogEntry`] into one or more uniform-height [`DisplayRow`]s (UTF-8 convenience).
 pub fn build_display_rows_for_entry(
     entry: &LogEntry,
     mode: DisplayMode,
@@ -213,7 +247,26 @@ pub fn build_display_rows_for_entry(
     word_wrap: bool,
     wrap_chars: usize,
 ) -> Vec<DisplayRow> {
-    let body = entry.render_body(mode, show_control_tokens);
+    build_display_rows_encoded(
+        entry,
+        mode,
+        CharEncoding::Utf8,
+        show_control_tokens,
+        word_wrap,
+        wrap_chars,
+    )
+}
+
+/// Converts a [`LogEntry`] into one or more uniform-height [`DisplayRow`]s decoded with `encoding`.
+pub fn build_display_rows_encoded(
+    entry: &LogEntry,
+    mode: DisplayMode,
+    encoding: CharEncoding,
+    show_control_tokens: bool,
+    word_wrap: bool,
+    wrap_chars: usize,
+) -> Vec<DisplayRow> {
+    let body = entry.render_body_encoded(mode, encoding, show_control_tokens);
     let ts = entry.format_time();
 
     if !word_wrap || body.chars().count() <= wrap_chars.max(24) {

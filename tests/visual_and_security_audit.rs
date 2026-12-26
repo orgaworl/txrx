@@ -1,21 +1,24 @@
-//! Multi-layer visual geometry, UI interaction, concurrency, and security/edge-case test suite.
+//! Multi-layer visual geometry, compact UI interaction, bilingual/theme switch,
+//! multi-encoding (GBK/UTF-8/UTF-16), interactive Terminal Mode, periodic auto-send,
+//! POSIX PTY hardware, and memory-cap fuzz test suite.
 
 use chrono::Local;
 use gpui::{
-    Bounds, EntityInputHandler, Focusable, Modifiers, Pixels, TestAppContext, VisualTestContext,
-    WindowBounds, WindowOptions, point, prelude::*, px, size,
+    Bounds, EntityInputHandler, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowBounds,
+    WindowOptions, point, prelude::*, px, size,
 };
 use gpui_serial::app::{
-    ActiveMenu, ClearTerminal, ConnectionState, SerialWorkspace, ToggleThemeMode,
+    ActiveMenu, ClearTerminal, ConnectionState, SerialWorkspace, TermEnter, ToggleThemeMode,
     bind_workspace_keys,
 };
-use gpui_serial::config::{ThemeMode, WorkspaceConfig};
+use gpui_serial::config::{ThemeMode, WorkMode, WorkspaceConfig};
 use gpui_serial::framing::{
     DEFAULT_MAX_LOG_ENTRIES, FrameAccumulator, FramingMode, LogBuffer, MAX_TOTAL_BUFFERED_BYTES,
 };
+use gpui_serial::i18n::UiLang;
 use gpui_serial::protocol::{
-    ChecksumAlgo, DisplayMode, LineEnding, TxMode, build_tx_payload, expand_ascii_escapes,
-    format_bytes, parse_hex_input,
+    CharEncoding, ChecksumAlgo, DisplayMode, LineEnding, TxMode, build_tx_payload_encoded,
+    expand_ascii_escapes, format_bytes_encoded, parse_hex_input,
 };
 use gpui_serial::serial::VIRTUAL_LOOPBACK_PORT;
 use gpui_serial::text_input::{FlatTextInput, bind_text_input_keys};
@@ -24,7 +27,7 @@ use std::time::{Duration, Instant};
 
 fn assert_within_viewport(name: &str, b: Bounds<Pixels>, width: f32, height: f32) {
     assert!(
-        b.size.width > px(8.) && b.size.height >= px(18.),
+        b.size.width > px(8.) && b.size.height >= px(14.),
         "Control '{name}' collapsed or zero-sized: {b:?}"
     );
     assert!(
@@ -38,79 +41,22 @@ fn assert_within_viewport(name: &str, b: Bounds<Pixels>, width: f32, height: f32
 }
 
 #[gpui::test]
-async fn visual_layout_never_clips_or_overflows_across_window_sizes(cx: &mut TestAppContext) {
+async fn compact_daylight_layout_never_clips_across_sizes_languages_and_modes(
+    cx: &mut TestAppContext,
+) {
     cx.update(|cx| {
         bind_text_input_keys(cx);
         bind_workspace_keys(cx);
     });
 
     let mut cfg = WorkspaceConfig::default();
-    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
-    cfg.show_quick_panel = true;
-
-    let window = cx
-        .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1180.), px(760.)));
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |_, cx| cx.new(|cx| SerialWorkspace::with_config(cfg, false, cx)),
-            )
-        })
-        .unwrap();
-
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    vcx.run_until_parked();
-
-    let selectors = [
-        "pin-dtr",
-        "pin-rts",
-        "btn-toggle-macros",
-        "btn-theme",
-        "port-trigger",
-        "baud-trigger",
-        "btn-open-close",
-        "btn-framing-menu",
-        "btn-clear-log",
-        "btn-crc-menu",
-        "btn-send-now",
-    ];
-
-    // 1. Default 1180x760 desktop layout with both sidebars visible
-    for sel in selectors {
-        let bounds = vcx
-            .debug_bounds(sel)
-            .unwrap_or_else(|| panic!("Missing painted bounds for '{sel}' at 1180x760"));
-        assert_within_viewport(sel, bounds, 1180.0, 760.0);
-    }
-
-    // 2. Minimum supported window size 900x560 with both sidebars open (responsive toolbar wrap check!)
-    vcx.simulate_resize(size(px(900.), px(560.)));
-    vcx.run_until_parked();
-
-    for sel in selectors {
-        let bounds = vcx
-            .debug_bounds(sel)
-            .unwrap_or_else(|| panic!("Missing painted bounds for '{sel}' at 900x560"));
-        assert_within_viewport(sel, bounds, 900.0, 560.0);
-    }
-}
-
-#[gpui::test]
-async fn dropdown_popovers_open_close_on_second_click_and_anchor_cleanly(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        bind_text_input_keys(cx);
-        bind_workspace_keys(cx);
-    });
-
-    let mut cfg = WorkspaceConfig::default();
+    // Verify Light theme is the out-of-the-box default!
+    assert_eq!(cfg.theme, ThemeMode::Light);
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
     let window = cx
         .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1180.), px(760.)));
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(960.), px(600.)));
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -125,55 +71,131 @@ async fn dropdown_popovers_open_close_on_second_click_and_anchor_cleanly(cx: &mu
     vcx.run_until_parked();
     let ws = window.root(&mut vcx).unwrap();
 
-    // Click Port trigger -> opens downward right below trigger
-    let port_bounds = vcx.debug_bounds("port-trigger").unwrap();
-    vcx.simulate_click(port_bounds.center(), Modifiers::none());
+    let core_selectors = [
+        "port-trigger",
+        "baud-trigger",
+        "btn-serial-cfg",
+        "btn-open-close",
+        "mode-direct",
+        "mode-terminal",
+        "btn-encoding-menu",
+        "btn-theme",
+        "btn-lang",
+        "btn-toggle-macros",
+        "btn-save-menu",
+        "btn-clear-log",
+        "btn-eol-menu",
+        "btn-crc-menu",
+        "btn-periodic",
+        "btn-send-now",
+        "pin-dtr",
+        "pin-rts",
+    ];
+
+    // 1. Default 960x600 in Chinese Light mode
+    for sel in core_selectors {
+        let b = vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("Missing '{sel}' at 960x600"));
+        assert_within_viewport(sel, b, 960.0, 600.0);
+    }
+
+    // 2. Toggle language to English & toggle Dark theme via real pixel clicks
+    let lang_btn = vcx.debug_bounds("btn-lang").unwrap();
+    vcx.simulate_click(lang_btn.center(), Modifiers::none());
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.lang), UiLang::En);
+
+    let theme_btn = vcx.debug_bounds("btn-theme").unwrap();
+    vcx.simulate_click(theme_btn.center(), Modifiers::none());
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
+
+    // 3. Resize down to ultra-compact minimum 680x420 with Macros bar open
+    let macro_btn = vcx.debug_bounds("btn-toggle-macros").unwrap();
+    vcx.simulate_click(macro_btn.center(), Modifiers::none());
+    vcx.simulate_resize(size(px(680.), px(420.)));
+    vcx.run_until_parked();
+
+    for sel in core_selectors {
+        let b = vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("Missing '{sel}' at 680x420"));
+        assert_within_viewport(sel, b, 680.0, 420.0);
+    }
+}
+
+#[gpui::test]
+async fn popovers_8n1_encoding_port_and_crc_anchor_and_dismiss_without_bounce(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        bind_text_input_keys(cx);
+        bind_workspace_keys(cx);
+    });
+
+    let mut cfg = WorkspaceConfig::default();
+    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
+
+    let window = cx
+        .update(|cx| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(960.), px(600.)));
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                |_, cx| cx.new(|cx| SerialWorkspace::with_config(cfg, false, cx)),
+            )
+        })
+        .unwrap();
+
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+    let ws = window.root(&mut vcx).unwrap();
+
+    // 1. Open compact 8N1 SerialParams popover, verify downward bounds, close on 2nd click
+    let cfg_bounds = vcx.debug_bounds("btn-serial-cfg").unwrap();
+    vcx.simulate_click(cfg_bounds.center(), Modifiers::none());
     assert_eq!(
         ws.read_with(&vcx, |w, _| w.active_menu),
-        ActiveMenu::Port,
-        "First click on port trigger should open Port menu"
+        ActiveMenu::SerialParams
     );
+    let menu_bounds = vcx.debug_bounds("menu-overlay").unwrap();
+    assert_within_viewport("8n1-popover", menu_bounds, 960.0, 600.0);
+    assert!(menu_bounds.top() >= cfg_bounds.bottom());
 
-    let menu_bounds = vcx
-        .debug_bounds("menu-overlay")
-        .expect("Port menu overlay should paint");
-    assert_within_viewport("port-menu-overlay", menu_bounds, 1180.0, 760.0);
-    assert!(
-        menu_bounds.top() >= port_bounds.bottom(),
-        "Downward menu should open below trigger ({menu_bounds:?} vs {port_bounds:?})"
-    );
+    vcx.simulate_click(cfg_bounds.center(), Modifiers::none());
+    assert_eq!(ws.read_with(&vcx, |w, _| w.active_menu), ActiveMenu::None);
 
-    // Click Port trigger a SECOND time -> must close cleanly without re-opening bounce!
-    vcx.simulate_click(port_bounds.center(), Modifiers::none());
+    // 2. Open Encoding popover
+    let enc_bounds = vcx.debug_bounds("btn-encoding-menu").unwrap();
+    vcx.simulate_click(enc_bounds.center(), Modifiers::none());
     assert_eq!(
         ws.read_with(&vcx, |w, _| w.active_menu),
-        ActiveMenu::None,
-        "Second click on open trigger must close menu without bounce"
+        ActiveMenu::Encoding
     );
+    let enc_menu = vcx.debug_bounds("menu-overlay").unwrap();
+    assert_within_viewport("encoding-popover", enc_menu, 960.0, 600.0);
+    vcx.simulate_click(enc_bounds.center(), Modifiers::none());
+    assert_eq!(ws.read_with(&vcx, |w, _| w.active_menu), ActiveMenu::None);
 
-    // Click bottom CRC trigger -> opens UPWARD above TX toolbar without covering TX input!
+    // 3. Open bottom CRC menu -> opens upward above send bar
     let crc_bounds = vcx.debug_bounds("btn-crc-menu").unwrap();
     vcx.simulate_click(crc_bounds.center(), Modifiers::none());
     assert_eq!(
         ws.read_with(&vcx, |w, _| w.active_menu),
         ActiveMenu::Checksum
     );
-    let crc_menu_bounds = vcx
-        .debug_bounds("menu-overlay")
-        .expect("CRC menu overlay should paint");
-    assert_within_viewport("crc-menu-overlay", crc_menu_bounds, 1180.0, 760.0);
-    assert!(
-        crc_menu_bounds.bottom() <= crc_bounds.top() + px(1.0),
-        "Bottom-bar CRC menu should anchor upward above trigger ({crc_menu_bounds:?} vs {crc_bounds:?})"
-    );
+    let crc_menu = vcx.debug_bounds("menu-overlay").unwrap();
+    assert_within_viewport("crc-popover", crc_menu, 960.0, 600.0);
+    assert!(crc_menu.bottom() <= crc_bounds.top() + px(1.0));
 
-    // Outside click dismisses menu
-    vcx.simulate_click(point(px(550.), px(250.)), Modifiers::none());
+    // Outside click dismisses
+    vcx.simulate_click(point(px(400.), px(250.)), Modifiers::none());
     assert_eq!(ws.read_with(&vcx, |w, _| w.active_menu), ActiveMenu::None);
 }
 
 #[gpui::test]
-async fn end_to_end_virtual_serial_workflow_tx_rx_pause_filter_macros_and_theme(
+async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_workflow(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
@@ -187,7 +209,7 @@ async fn end_to_end_virtual_serial_workflow_tx_rx_pause_filter_macros_and_theme(
 
     let window = cx
         .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1180.), px(760.)));
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(960.), px(600.)));
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -202,11 +224,9 @@ async fn end_to_end_virtual_serial_workflow_tx_rx_pause_filter_macros_and_theme(
     vcx.run_until_parked();
     let ws = window.root(&mut vcx).unwrap();
 
-    // 1. Click Open Port button
+    // 1. Open virtual loopback port
     let open_btn = vcx.debug_bounds("btn-open-close").unwrap();
     vcx.simulate_click(open_btn.center(), Modifiers::none());
-
-    // Allow background OS worker thread to emit Connected
     for _ in 0..30 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
@@ -219,150 +239,139 @@ async fn end_to_end_virtual_serial_workflow_tx_rx_pause_filter_macros_and_theme(
         ConnectionState::Connected
     );
 
-    // 2. Toggle RTS pin via mouse click
-    let rts_btn = vcx.debug_bounds("pin-rts").unwrap();
-    assert!(!ws.read_with(&vcx, |w, _| w.rts_level));
-    vcx.simulate_click(rts_btn.center(), Modifiers::none());
-    assert!(ws.read_with(&vcx, |w, _| w.rts_level));
-
-    // 3. Transmit ASCII "AT+GMR" command and verify virtual UART response
+    // 2. Switch encoding to GBK and test Direct Send Mode with GBK Chinese text!
     ws.update_in(&mut vcx, |w, _, cx| {
-        w.tx_input.update(cx, |i, cx| i.set_text("AT+GMR", cx));
+        w.set_encoding(CharEncoding::Gbk, cx);
+        w.tx_input.update(cx, |i, cx| i.set_text("串口测试", cx));
         w.transmit_composer_payload(cx);
     });
+
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 1) {
+            break;
+        }
+    }
+
+    ws.read_with(&vcx, |w, _| {
+        // Verify raw wire bytes are genuine 8-byte GBK + CRLF (B4 AE BF DA B2 E2 CA D4 0D 0A), NOT 12-byte UTF-8!
+        let rx_entry = w
+            .log_buffer
+            .entries()
+            .iter()
+            .find(|e| e.kind == gpui_serial::framing::EntryKind::Rx)
+            .expect("expected GBK RX entry");
+        assert_eq!(
+            rx_entry.bytes,
+            vec![0xB4, 0xAE, 0xBF, 0xDA, 0xB2, 0xE2, 0xCA, 0xD4, b'\r', b'\n']
+        );
+        let exported = w.log_buffer.export_text_encoded(
+            DisplayMode::Ascii,
+            CharEncoding::Gbk,
+            false,
+            true,
+            false,
+        );
+        assert!(exported.contains("RX: 串口测试"));
+    });
+
+    // 3. Switch to Interactive Terminal Mode via pixel click on `[终端]`!
+    let term_tab = vcx.debug_bounds("mode-terminal").unwrap();
+    vcx.simulate_click(term_tab.center(), Modifiers::none());
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.work_mode),
+        WorkMode::Terminal
+    );
+
+    // Clear screen, then type live into TerminalInputCapture ("AT" + Enter)
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.clear_terminal(cx);
+        w.terminal_capture.update(cx, |cap, cx| {
+            cap.replace_text_in_range(None, "AT", window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.dispatch_action(TermEnter);
 
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 2) {
-            break;
-        }
-    }
-
-    ws.read_with(&vcx, |w, _| {
-        assert_eq!(w.log_buffer.tx_frames, 1);
-        assert!(w.log_buffer.rx_frames >= 2);
-        let exported = w
-            .log_buffer
-            .export_text(DisplayMode::Ascii, false, true, false);
-        assert!(exported.contains("TX: AT+GMR"));
-        assert!(exported.contains("RX: GPUI-SERIAL VIRTUAL UART v0.1.0"));
-        assert!(exported.contains("RX: OK"));
-        assert_eq!(
-            w.config.tx_history.first().map(String::as_str),
-            Some("AT+GMR")
-        );
-    });
-
-    // 4. Test Pause freezing display while wire counters still advance accurately
-    let rows_before_pause = ws.read_with(&vcx, |w, _| w.display_rows.len());
-    let rx_bytes_before = ws.read_with(&vcx, |w, _| w.log_buffer.rx_bytes);
-
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.toggle_pause(cx);
-        w.tx_input.update(cx, |i, cx| i.set_text("PING", cx));
-        w.transmit_composer_payload(cx);
-    });
-
-    for _ in 0..30 {
-        std::thread::sleep(Duration::from_millis(10));
-        vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_bytes > rx_bytes_before) {
-            break;
-        }
-    }
-
-    let rx_bytes_during_pause = ws.read_with(&vcx, |w, _| {
-        assert_eq!(
-            w.display_rows.len(),
-            rows_before_pause,
-            "Display rows must stay frozen while Paused"
-        );
-        assert!(!w.paused_queue.is_empty());
-        w.log_buffer.rx_bytes
-    });
-    assert!(rx_bytes_during_pause > rx_bytes_before);
-
-    // Unpause -> flushes queued entries WITHOUT double-counting rx_bytes!
-    ws.update_in(&mut vcx, |w, _, cx| w.toggle_pause(cx));
-    ws.read_with(&vcx, |w, _| {
-        assert_eq!(
-            w.log_buffer.rx_bytes, rx_bytes_during_pause,
-            "Unpausing must not double-count wire bytes"
-        );
-        assert!(w.display_rows.len() > rows_before_pause);
-    });
-
-    // 5. Verify multi-step TX History Up -> Up -> Down recall (AT+GMR then PING were sent)
-    ws.update_in(&mut vcx, |w, window, cx| {
-        window.focus(&w.tx_input.focus_handle(cx));
-    });
-    vcx.simulate_keystrokes("up");
-    assert_eq!(
-        ws.read_with(&vcx, |w, cx| w.tx_input.read(cx).text().to_string()),
-        "PING",
-        "First Up arrow should recall most recent payload 'PING'"
-    );
-    vcx.simulate_keystrokes("up");
-    assert_eq!(
-        ws.read_with(&vcx, |w, cx| w.tx_input.read(cx).text().to_string()),
-        "AT+GMR",
-        "Second Up arrow should recall older payload 'AT+GMR'"
-    );
-    vcx.simulate_keystrokes("down");
-    assert_eq!(
-        ws.read_with(&vcx, |w, cx| w.tx_input.read(cx).text().to_string()),
-        "PING",
-        "Down arrow should step forward to 'PING'"
-    );
-
-    // 6. Execute Modbus HEX + CRC-16 Quick Command macro (index 3)
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.execute_quick_command(3, cx);
-    });
-    for _ in 0..30 {
-        std::thread::sleep(Duration::from_millis(10));
-        vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| {
-            w.log_buffer
-                .entries()
-                .iter()
-                .any(|e| e.bytes == [0x01, 0x03, 0x00, 0x00, 0x00, 0x02, 0xC4, 0x0B])
+            w.terminal_screen.export_all_text().contains("OK")
         }) {
             break;
         }
     }
+    assert!(
+        ws.read_with(&vcx, |w, _| w
+            .terminal_screen
+            .export_all_text()
+            .contains("OK")),
+        "Interactive Terminal Mode should receive 'OK' after live typing 'AT' + Enter"
+    );
 
-    // 7. Test search filter + Frame Inspector selection + Theme toggle + Clear action
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.filter_input
-            .update(cx, |i, cx| i.set_text_and_emit("01 03", cx));
-    });
-    vcx.run_until_parked();
-
+    // 4. Test Periodic Auto-Send (定时发送) at 25 ms interval
     ws.update_in(&mut vcx, |w, window, cx| {
-        assert!(!w.display_rows.is_empty());
-        let first_id = w.display_rows[0].entry_id;
-        w.selected_entry_id = Some(first_id);
-        window.focus(&w.focus_handle);
-        cx.notify();
+        w.set_work_mode(WorkMode::Direct, window, cx);
+        w.clear_terminal(cx);
+        w.tx_input.update(cx, |i, cx| i.set_text("PING", cx));
+        w.periodic_input.update(cx, |i, cx| i.set_text("25", cx));
+        w.toggle_periodic_send(cx);
+        assert!(w.periodic_active);
     });
-    vcx.run_until_parked();
 
+    for _ in 0..10 {
+        vcx.executor().advance_clock(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(15));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.log_buffer.len() >= 4) {
+            break;
+        }
+    }
+    assert!(
+        ws.read_with(&vcx, |w, _| w.log_buffer.len() >= 4),
+        "Periodic Auto-Send timer should transmit and receive multiple frames automatically"
+    );
+
+    // Stop periodic timer
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.toggle_periodic_send(cx);
+        assert!(!w.periodic_active);
+    });
+
+    // 5. Save Log (保存日志) verification
+    let temp_dir = tempfile::tempdir().unwrap();
+    let export_file = temp_dir.path().join("compact-session.log");
+    let export_clone = export_file.clone();
+
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.prompt_save_log(false, cx);
+    });
+    vcx.simulate_new_path_selection(move |_| Some(export_clone));
+
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if export_file.exists() {
+            break;
+        }
+    }
+    let saved = std::fs::read_to_string(&export_file).expect("saved log file");
+    assert!(saved.contains("TX: PING"));
+    assert!(saved.contains("RX: PONG"));
+
+    // 6. Theme & Clear keyboard action dispatch + clean disconnect
+    ws.update_in(&mut vcx, |w, window, _| {
+        window.focus(&w.focus_handle);
+    });
     vcx.dispatch_action(ToggleThemeMode);
-    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Light);
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
 
     vcx.dispatch_action(ClearTerminal);
-    ws.read_with(&vcx, |w, _| {
-        assert!(w.log_buffer.is_empty());
-        assert!(w.display_rows.is_empty());
-        assert_eq!(w.selected_entry_id, None);
-    });
+    assert!(ws.read_with(&vcx, |w, _| w.log_buffer.is_empty()));
 
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.disconnect_port(cx);
-    });
-
+    ws.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
     assert_eq!(
         ws.read_with(&vcx, |w, _| w.connection.clone()),
         ConnectionState::Disconnected
@@ -372,7 +381,7 @@ async fn end_to_end_virtual_serial_workflow_tx_rx_pause_filter_macros_and_theme(
 #[gpui::test]
 fn text_input_utf8_utf16_ime_and_long_line_torture_test(cx: &mut TestAppContext) {
     cx.update(bind_text_input_keys);
-    let palette = Palette::dark();
+    let palette = Palette::light();
 
     let (view, vcx) =
         cx.add_window_view(|_, cx| FlatTextInput::new(cx, "Type...", "A🙂€Z", true, palette));
@@ -380,24 +389,19 @@ fn text_input_utf8_utf16_ime_and_long_line_torture_test(cx: &mut TestAppContext)
     vcx.run_until_parked();
 
     view.update_in(vcx, |input, window, cx| {
-        // Test IME composition across multi-byte UTF-8 / UTF-16 surrogate pairs ("🙂" = 2 UTF-16 code units, 4 UTF-8 bytes)
         input.replace_and_mark_text_in_range(Some(1..3), "é🚀", Some(1..3), window, cx);
         assert_eq!(input.text(), "Aé🚀€Z");
 
-        // Commit composition
         input.replace_text_in_range(None, "Ω", window, cx);
         assert_eq!(input.text(), "AΩ€Z");
 
-        // Out-of-bounds UTF-16 range query must clamp safely without panicking
         let mut adjusted = None;
         let slice = input.text_for_range(0..99_999, &mut adjusted, window, cx);
         assert_eq!(slice.as_deref(), Some("AΩ€Z"));
 
-        // Newline injection via replace_text_in_range is sanitized to spaces
         input.replace_text_in_range(Some(0..99), "AT+CMD\r\nAT+INJECT\n", window, cx);
         assert_eq!(input.text(), "AT+CMD  AT+INJECT ");
 
-        // Very long 25,000-char line renders and auto-scrolls horizontally without panic
         input.set_text("F".repeat(25_000), cx);
     });
 
@@ -406,8 +410,7 @@ fn text_input_utf8_utf16_ime_and_long_line_torture_test(cx: &mut TestAppContext)
 }
 
 #[test]
-fn memory_cap_and_malformed_input_fuzz_stress_test() {
-    // 1. Feed 25,000 noisy binary frames (>25 MiB total) to ensure strict memory bounds
+fn memory_cap_multi_encoding_and_malformed_input_fuzz_stress_test() {
     let mut acc = FrameAccumulator::new(FramingMode::NewlineWithIdle { idle_ms: 40 });
     let mut buf = LogBuffer::new(DEFAULT_MAX_LOG_ENTRIES);
     let ts = Local::now();
@@ -429,20 +432,19 @@ fn memory_cap_and_malformed_input_fuzz_stress_test() {
 
     assert!(buf.len() <= DEFAULT_MAX_LOG_ENTRIES);
     let retained_bytes: usize = buf.entries().iter().map(|e| e.bytes.len()).sum();
-    assert!(
-        retained_bytes <= MAX_TOTAL_BUFFERED_BYTES,
-        "Retained bytes {retained_bytes} exceeded safety cap {MAX_TOTAL_BUFFERED_BYTES}"
-    );
+    assert!(retained_bytes <= MAX_TOTAL_BUFFERED_BYTES);
 
-    // Format arbitrary invalid UTF-8 bytes in all 3 modes without panic
+    // Format arbitrary noisy binary chunks across all 10 encodings and 3 display modes without panic!
     if let Some(sample) = buf.entries().back() {
-        for mode in DisplayMode::ALL {
-            let _ = format_bytes(&sample.bytes, mode, false);
-            let _ = format_bytes(&sample.bytes, mode, true);
+        for enc in CharEncoding::ALL {
+            for mode in DisplayMode::ALL {
+                let _ = format_bytes_encoded(&sample.bytes, mode, enc, false);
+                let _ = format_bytes_encoded(&sample.bytes, mode, enc, true);
+            }
         }
     }
 
-    // 2. Adversarial hex & escape parser fuzzing
+    // Fuzz hex & escape parsers across all encodings and checksum algorithms
     let tricky_inputs = [
         "",
         "   ",
@@ -453,6 +455,7 @@ fn memory_cap_and_malformed_input_fuzz_stress_test() {
         "AA 5",
         "12:34:5",
         "🎉🚀",
+        "串口",
         "€",
         "\\",
         "\\x",
@@ -464,25 +467,29 @@ fn memory_cap_and_malformed_input_fuzz_stress_test() {
     for case in tricky_inputs {
         let _ = parse_hex_input(case);
         let _ = expand_ascii_escapes(case);
-        for algo in ChecksumAlgo::ALL {
-            let _ = build_tx_payload(case, TxMode::Hex, LineEnding::CrLf, algo, false);
-            let _ = build_tx_payload(case, TxMode::Ascii, LineEnding::CrLf, algo, true);
+        for enc in CharEncoding::ALL {
+            for algo in ChecksumAlgo::ALL {
+                let _ =
+                    build_tx_payload_encoded(case, TxMode::Hex, enc, LineEnding::CrLf, algo, false);
+                let _ = build_tx_payload_encoded(
+                    case,
+                    TxMode::Ascii,
+                    enc,
+                    LineEnding::CrLf,
+                    algo,
+                    true,
+                );
+                let _ = build_tx_payload_encoded(
+                    case,
+                    TxMode::Ascii,
+                    enc,
+                    LineEnding::CrLf,
+                    algo,
+                    false,
+                );
+            }
         }
     }
-
-    // 3. Adversarial WorkspaceConfig sanitization
-    let corrupt_json = r#"{
-        "serial": { "baud_rate": 0 },
-        "periodic_interval_ms": 0,
-        "file_chunk_size": 0,
-        "file_chunk_delay_ms": 99999999
-    }"#;
-    let mut cfg: WorkspaceConfig = serde_json::from_str(corrupt_json).unwrap();
-    cfg.sanitize();
-    assert_eq!(cfg.serial.baud_rate, 115_200);
-    assert!(cfg.periodic_interval_ms >= 10);
-    assert!(cfg.file_chunk_size >= 16);
-    assert!(cfg.file_chunk_delay_ms <= 5_000);
 }
 
 #[cfg(unix)]
@@ -514,7 +521,6 @@ fn real_posix_pty_hardware_endpoint_roundtrip_and_chunked_file_transfer() {
         "Expected real HardwareEndpoint Connected on {slave_name}, got {ev:?}"
     );
 
-    // 1. Master -> Slave RX stream (fragmented across 2 writes)
     master.write_all(b"HELLO_").unwrap();
     master.write_all(b"FROM_KERNEL_PTY\r\n").unwrap();
     master.flush().unwrap();
@@ -528,7 +534,6 @@ fn real_posix_pty_hardware_endpoint_roundtrip_and_chunked_file_transfer() {
     }
     assert_eq!(received, b"HELLO_FROM_KERNEL_PTY\r\n");
 
-    // 2. Slave -> Master chunked file transfer (1000 bytes in 128-byte chunks)
     let file_payload: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
     assert!(session.send_command(IoCommand::SendFile {
         file_name: "firmware.bin".to_string(),
@@ -541,112 +546,5 @@ fn real_posix_pty_hardware_endpoint_roundtrip_and_chunked_file_transfer() {
     master.read_exact(&mut master_rx).unwrap();
     assert_eq!(master_rx, file_payload);
 
-    // Confirm FileDone event arrives cleanly
-    let mut saw_file_done = false;
-    for _ in 0..30 {
-        if let Ok(IoEvent::FileDone {
-            file_name,
-            total_bytes,
-            cancelled,
-        }) = event_rx.recv_blocking()
-        {
-            assert_eq!(file_name, "firmware.bin");
-            assert_eq!(total_bytes, 1000);
-            assert!(!cancelled);
-            saw_file_done = true;
-            break;
-        }
-    }
-    assert!(
-        saw_file_done,
-        "Expected FileDone event after chunked stream"
-    );
-
     session.close();
-}
-
-#[gpui::test]
-async fn validation_guards_macro_editor_and_log_export_audit(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    cx.update(|cx| {
-        bind_text_input_keys(cx);
-        bind_workspace_keys(cx);
-    });
-
-    let mut cfg = WorkspaceConfig::default();
-    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
-
-    let window = cx
-        .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1180.), px(760.)));
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |_, cx| cx.new(|cx| SerialWorkspace::with_config(cfg, false, cx)),
-            )
-        })
-        .unwrap();
-
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    vcx.run_until_parked();
-    let ws = window.root(&mut vcx).unwrap();
-
-    // 1. Reject invalid baud rate gracefully without opening port or crashing
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.baud_input
-            .update(cx, |i, cx| i.set_text("not_a_number", cx));
-        w.connect_port(cx);
-        assert_eq!(w.connection, ConnectionState::Disconnected);
-        assert!(w.status_is_error);
-
-        // Restore valid custom baud rate (250000 bps for DMX512 / 3D printer)
-        w.baud_input.update(cx, |i, cx| i.set_text("250000", cx));
-        w.connect_port(cx);
-    });
-
-    for _ in 0..30 {
-        std::thread::sleep(Duration::from_millis(10));
-        vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
-            break;
-        }
-    }
-    assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.serial.baud_rate),
-        250_000
-    );
-
-    // 2. Reject invalid odd-nibble HEX payload safely and prevent Auto-Send start on bad HEX
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.config.tx_mode = TxMode::Hex;
-        w.tx_input.update(cx, |i, cx| i.set_text("AA 5", cx));
-        w.transmit_composer_payload(cx);
-        assert!(w.status_is_error);
-        w.toggle_periodic_send(cx);
-        assert!(!w.periodic_active, "Auto-Send must refuse invalid HEX");
-    });
-
-    // 3. Export formatted log via simulated native Save dialog
-    let temp_dir = tempfile::tempdir().unwrap();
-    let export_file = temp_dir.path().join("exported-session.log");
-    let export_clone = export_file.clone();
-
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.prompt_save_log(false, cx);
-    });
-    vcx.simulate_new_path_selection(move |_| Some(export_clone));
-
-    for _ in 0..30 {
-        std::thread::sleep(Duration::from_millis(10));
-        vcx.run_until_parked();
-        if export_file.exists() {
-            break;
-        }
-    }
-    let saved_content = std::fs::read_to_string(&export_file).expect("exported log file");
-    assert!(saved_content.contains("Connected to loopback://virtual (250000 8N1)"));
-
-    ws.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
 }

@@ -1,7 +1,8 @@
 //! Serial connection parameters, quick commands, and cross-platform JSON persistence.
 
 use crate::framing::FramingMode;
-use crate::protocol::{ChecksumAlgo, DisplayMode, LineEnding, TxMode};
+use crate::i18n::UiLang;
+use crate::protocol::{CharEncoding, ChecksumAlgo, DisplayMode, LineEnding, TxMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -134,11 +135,11 @@ impl FlowControlSetting {
     }
 }
 
-/// Color theme preference for the flat utilitarian UI.
+/// Color theme preference for the flat utilitarian UI (defaults to Light / Daylight).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
-    #[default]
     Dark,
+    #[default]
     Light,
 }
 
@@ -156,6 +157,14 @@ impl ThemeMode {
             Self::Light => "Light",
         }
     }
+}
+
+/// Primary interaction mode: packet/frame Direct Send vs interactive TTY Terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WorkMode {
+    #[default]
+    Direct,
+    Terminal,
 }
 
 /// Hardware UART configuration.
@@ -195,6 +204,16 @@ impl SerialConfig {
         format!(
             "{} {}{}{}",
             self.baud_rate,
+            self.data_bits.label(),
+            self.parity.short_code(),
+            self.stop_bits.label()
+        )
+    }
+
+    /// Returns compact frame format code such as `8N1`.
+    pub fn format_code(&self) -> String {
+        format!(
+            "{}{}{}",
             self.data_bits.label(),
             self.parity.short_code(),
             self.stop_bits.label()
@@ -277,6 +296,10 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
 #[serde(default)]
 pub struct WorkspaceConfig {
     pub serial: SerialConfig,
+    pub work_mode: WorkMode,
+    pub encoding: CharEncoding,
+    pub lang: UiLang,
+    pub terminal_local_echo: bool,
     pub display_mode: DisplayMode,
     pub framing_mode: FramingMode,
     pub show_timestamps: bool,
@@ -301,6 +324,10 @@ impl Default for WorkspaceConfig {
     fn default() -> Self {
         Self {
             serial: SerialConfig::default(),
+            work_mode: WorkMode::Direct,
+            encoding: CharEncoding::Utf8,
+            lang: UiLang::Zh,
+            terminal_local_echo: false,
             display_mode: DisplayMode::Ascii,
             framing_mode: FramingMode::default(),
             show_timestamps: true,
@@ -315,8 +342,8 @@ impl Default for WorkspaceConfig {
             periodic_interval_ms: 1000,
             file_chunk_size: 256,
             file_chunk_delay_ms: 5,
-            theme: ThemeMode::Dark,
-            show_quick_panel: true,
+            theme: ThemeMode::Light,
+            show_quick_panel: false,
             quick_commands: default_quick_commands(),
             tx_history: Vec::new(),
         }

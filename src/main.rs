@@ -8,9 +8,10 @@ use gpui::{
     WindowOptions, prelude::*, px, size,
 };
 use gpui_serial::app::{
-    ClearTerminal, ExportTextLog, QuitApp, RefreshPortList, SerialWorkspace, ToggleConnection,
-    ToggleThemeMode, bind_workspace_keys,
+    ClearTerminal, ExportTextLog, QuitApp, RefreshPortList, SerialWorkspace, SwitchWorkMode,
+    ToggleConnection, ToggleLanguage, ToggleThemeMode, bind_workspace_keys,
 };
+use gpui_serial::config::WorkMode;
 use gpui_serial::text_input::bind_text_input_keys;
 
 fn main() {
@@ -33,14 +34,17 @@ fn main() {
                     MenuItem::action("Open / Close Port", ToggleConnection),
                     MenuItem::action("Refresh Ports", RefreshPortList),
                     MenuItem::separator(),
-                    MenuItem::action("Export Log...", ExportTextLog),
+                    MenuItem::action("Save Log...", ExportTextLog),
                 ],
             },
             Menu {
                 name: "View".into(),
                 items: vec![
-                    MenuItem::action("Clear Terminal", ClearTerminal),
-                    MenuItem::action("Toggle Dark / Light Theme", ToggleThemeMode),
+                    MenuItem::action("Switch Direct / Terminal Mode", SwitchWorkMode),
+                    MenuItem::action("Toggle Light / Dark Theme", ToggleThemeMode),
+                    MenuItem::action("Switch Chinese / English", ToggleLanguage),
+                    MenuItem::separator(),
+                    MenuItem::action("Clear", ClearTerminal),
                 ],
             },
         ]);
@@ -52,12 +56,12 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
         let window = cx
             .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(900.), px(560.))),
+                    window_min_size: Some(size(px(680.), px(420.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("GPUI Serial".into()),
                         ..Default::default()
@@ -66,7 +70,13 @@ fn main() {
                 },
                 |window, cx| {
                     let workspace = cx.new(SerialWorkspace::new);
-                    window.focus(&workspace.read(cx).tx_input.focus_handle(cx));
+                    let initial_focus = if workspace.read(cx).config.work_mode == WorkMode::Terminal
+                    {
+                        workspace.read(cx).terminal_capture.focus_handle(cx)
+                    } else {
+                        workspace.read(cx).tx_input.focus_handle(cx)
+                    };
+                    window.focus(&initial_focus);
                     workspace
                 },
             )

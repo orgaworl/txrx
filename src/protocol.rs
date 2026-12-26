@@ -3,6 +3,52 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Character encoding used for text decoding (RX) and text encoding (TX).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum CharEncoding {
+    #[default]
+    Utf8,
+    Gbk,
+    Gb18030,
+    Big5,
+    ShiftJis,
+    EucKr,
+    Latin1,
+    AsciiStrict,
+    Utf16Le,
+    Utf16Be,
+}
+
+impl CharEncoding {
+    pub const ALL: [Self; 10] = [
+        Self::Utf8,
+        Self::Gbk,
+        Self::Gb18030,
+        Self::Big5,
+        Self::ShiftJis,
+        Self::EucKr,
+        Self::Latin1,
+        Self::AsciiStrict,
+        Self::Utf16Le,
+        Self::Utf16Be,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Gbk => "GBK",
+            Self::Gb18030 => "GB18030",
+            Self::Big5 => "Big5",
+            Self::ShiftJis => "Shift_JIS",
+            Self::EucKr => "EUC-KR",
+            Self::Latin1 => "Latin-1",
+            Self::AsciiStrict => "ASCII",
+            Self::Utf16Le => "UTF-16LE",
+            Self::Utf16Be => "UTF-16BE",
+        }
+    }
+}
+
 /// Display format for the receive/transmit terminal view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DisplayMode {
@@ -334,14 +380,183 @@ pub fn expand_ascii_escapes(input: &str) -> Result<Vec<u8>, PayloadParseError> {
     Ok(out)
 }
 
-/// Builds the complete outgoing byte buffer from user input and transmit options.
+/// Decodes raw bytes using the specified [`CharEncoding`] without ever panicking.
+pub fn decode_bytes_with_encoding(bytes: &[u8], encoding: CharEncoding) -> String {
+    match encoding {
+        CharEncoding::Utf8 => {
+            let mut out = String::with_capacity(bytes.len());
+            let mut slice = bytes;
+            while !slice.is_empty() {
+                match std::str::from_utf8(slice) {
+                    Ok(valid) => {
+                        out.push_str(valid);
+                        break;
+                    }
+                    Err(err) => {
+                        let valid_up_to = err.valid_up_to();
+                        if valid_up_to > 0 {
+                            out.push_str(
+                                std::str::from_utf8(&slice[..valid_up_to]).expect("valid prefix"),
+                            );
+                        }
+                        let invalid_len = err.error_len().unwrap_or(1);
+                        for _ in 0..invalid_len {
+                            out.push('·');
+                        }
+                        slice = &slice[valid_up_to + invalid_len..];
+                    }
+                }
+            }
+            out
+        }
+        CharEncoding::Gbk => encoding_rs::GBK
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+        CharEncoding::Gb18030 => encoding_rs::GB18030
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+        CharEncoding::Big5 => encoding_rs::BIG5
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+        CharEncoding::ShiftJis => encoding_rs::SHIFT_JIS
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+        CharEncoding::EucKr => encoding_rs::EUC_KR
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+        CharEncoding::Latin1 => bytes.iter().map(|&b| char::from(b)).collect(),
+        CharEncoding::AsciiStrict => bytes
+            .iter()
+            .map(|&b| if b < 0x80 { char::from(b) } else { '·' })
+            .collect(),
+        CharEncoding::Utf16Le => decode_utf16_bytes(bytes, true),
+        CharEncoding::Utf16Be => decode_utf16_bytes(bytes, false),
+    }
+}
+
+fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> String {
+    let units = bytes.chunks_exact(2).map(|pair| {
+        if little_endian {
+            u16::from_le_bytes([pair[0], pair[1]])
+        } else {
+            u16::from_be_bytes([pair[0], pair[1]])
+        }
+    });
+    let mut out: String = char::decode_utf16(units)
+        .map(|r| r.unwrap_or('·'))
+        .collect();
+    if !bytes.len().is_multiple_of(2) {
+        out.push('·');
+    }
+    out
+}
+
+/// Encodes a Unicode string into wire bytes using [`CharEncoding`].
 ///
-/// In `Hex` mode, `line_ending` is intentionally not appended so binary frames
-/// (e.g. Modbus RTU) remain exact. In `Ascii` mode, any configured checksum is
-/// calculated over the payload before appending `line_ending`.
+/// Rejects characters that cannot be represented in the target encoding rather than
+/// silently emitting HTML numeric entity escapes onto the UART wire.
+pub fn encode_text_with_encoding(
+    text: &str,
+    encoding: CharEncoding,
+) -> Result<Vec<u8>, PayloadParseError> {
+    match encoding {
+        CharEncoding::Utf8 => Ok(text.as_bytes().to_vec()),
+        CharEncoding::AsciiStrict => {
+            for (idx, ch) in text.char_indices() {
+                if !ch.is_ascii() {
+                    return Err(PayloadParseError(format!(
+                        "Non-ASCII character '{ch}' at index {idx} (switch encoding to UTF-8 or GBK)"
+                    )));
+                }
+            }
+            Ok(text.as_bytes().to_vec())
+        }
+        CharEncoding::Latin1 => {
+            let mut out = Vec::with_capacity(text.len());
+            for (idx, ch) in text.char_indices() {
+                if (ch as u32) <= 0xFF {
+                    out.push(ch as u8);
+                } else {
+                    return Err(PayloadParseError(format!(
+                        "Character '{ch}' at index {idx} exceeds Latin-1 (0x00..0xFF)"
+                    )));
+                }
+            }
+            Ok(out)
+        }
+        CharEncoding::Utf16Le => Ok(text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()),
+        CharEncoding::Utf16Be => Ok(text.encode_utf16().flat_map(|u| u.to_be_bytes()).collect()),
+        CharEncoding::Gbk => encode_with_whatwg(text, encoding_rs::GBK, "GBK"),
+        CharEncoding::Gb18030 => encode_with_whatwg(text, encoding_rs::GB18030, "GB18030"),
+        CharEncoding::Big5 => encode_with_whatwg(text, encoding_rs::BIG5, "Big5"),
+        CharEncoding::ShiftJis => encode_with_whatwg(text, encoding_rs::SHIFT_JIS, "Shift_JIS"),
+        CharEncoding::EucKr => encode_with_whatwg(text, encoding_rs::EUC_KR, "EUC-KR"),
+    }
+}
+
+fn encode_with_whatwg(
+    text: &str,
+    enc: &'static encoding_rs::Encoding,
+    label: &str,
+) -> Result<Vec<u8>, PayloadParseError> {
+    let mut encoder = enc.new_encoder();
+    let max_len = encoder
+        .max_buffer_length_from_utf8_without_replacement(text.len())
+        .unwrap_or(text.len().saturating_mul(4).saturating_add(16));
+    let mut out = vec![0u8; max_len];
+    let (result, _read, written) =
+        encoder.encode_from_utf8_without_replacement(text, &mut out, true);
+    match result {
+        encoding_rs::EncoderResult::InputEmpty => {
+            out.truncate(written);
+            Ok(out)
+        }
+        encoding_rs::EncoderResult::Unmappable(ch) => Err(PayloadParseError(format!(
+            "Character '{ch}' cannot be encoded in {label}"
+        ))),
+        encoding_rs::EncoderResult::OutputFull => Err(PayloadParseError(format!(
+            "Encoder buffer overflow for {label}"
+        ))),
+    }
+}
+
+fn encode_line_ending(line_ending: LineEnding, encoding: CharEncoding) -> Vec<u8> {
+    let raw = line_ending.bytes();
+    match encoding {
+        CharEncoding::Utf16Le => raw.iter().flat_map(|&b| [b, 0u8]).collect(),
+        CharEncoding::Utf16Be => raw.iter().flat_map(|&b| [0u8, b]).collect(),
+        _ => raw.to_vec(),
+    }
+}
+
+/// Builds the complete outgoing byte buffer using UTF-8 (convenience wrapper).
 pub fn build_tx_payload(
     input: &str,
     mode: TxMode,
+    line_ending: LineEnding,
+    checksum: ChecksumAlgo,
+    unescape_ascii: bool,
+) -> Result<Vec<u8>, PayloadParseError> {
+    build_tx_payload_encoded(
+        input,
+        mode,
+        CharEncoding::Utf8,
+        line_ending,
+        checksum,
+        unescape_ascii,
+    )
+}
+
+/// Builds the complete outgoing byte buffer using the selected [`CharEncoding`].
+pub fn build_tx_payload_encoded(
+    input: &str,
+    mode: TxMode,
+    encoding: CharEncoding,
     line_ending: LineEnding,
     checksum: ChecksumAlgo,
     unescape_ascii: bool,
@@ -350,9 +565,9 @@ pub fn build_tx_payload(
         TxMode::Hex => parse_hex_input(input)?,
         TxMode::Ascii => {
             if unescape_ascii {
-                expand_ascii_escapes(input)?
+                expand_ascii_escapes_encoded(input, encoding)?
             } else {
-                input.as_bytes().to_vec()
+                encode_text_with_encoding(input, encoding)?
             }
         }
     };
@@ -363,10 +578,76 @@ pub fn build_tx_payload(
     }
 
     if mode == TxMode::Ascii {
-        bytes.extend_from_slice(line_ending.bytes());
+        bytes.extend_from_slice(&encode_line_ending(line_ending, encoding));
     }
 
     Ok(bytes)
+}
+
+fn expand_ascii_escapes_encoded(
+    input: &str,
+    encoding: CharEncoding,
+) -> Result<Vec<u8>, PayloadParseError> {
+    if encoding == CharEncoding::Utf8 {
+        return expand_ascii_escapes(input);
+    }
+    let mut out = Vec::with_capacity(input.len());
+    let mut literal_chunk = String::new();
+    let mut chars = input.char_indices().peekable();
+
+    let flush_literal = |chunk: &mut String, dest: &mut Vec<u8>| -> Result<(), PayloadParseError> {
+        if !chunk.is_empty() {
+            let encoded = encode_text_with_encoding(chunk, encoding)?;
+            dest.extend_from_slice(&encoded);
+            chunk.clear();
+        }
+        Ok(())
+    };
+
+    while let Some((pos, ch)) = chars.next() {
+        if ch != '\\' {
+            literal_chunk.push(ch);
+            continue;
+        }
+        flush_literal(&mut literal_chunk, &mut out)?;
+        let Some((_, esc)) = chars.next() else {
+            return Err(PayloadParseError(format!(
+                "Trailing backslash at end of input (index {pos})"
+            )));
+        };
+        match esc {
+            'n' => out.push(b'\n'),
+            'r' => out.push(b'\r'),
+            't' => out.push(b'\t'),
+            '0' => out.push(0),
+            '\\' => out.push(b'\\'),
+            '"' => out.push(b'"'),
+            '\'' => out.push(b'\''),
+            'x' => {
+                let hi = chars.next().map(|(_, c)| c);
+                let lo = chars.next().map(|(_, c)| c);
+                match (hi, lo) {
+                    (Some(h), Some(l)) if h.is_ascii_hexdigit() && l.is_ascii_hexdigit() => {
+                        let hex = [h as u8, l as u8];
+                        let s = std::str::from_utf8(&hex).expect("ascii hex");
+                        out.push(u8::from_str_radix(s, 16).expect("ascii hex"));
+                    }
+                    _ => {
+                        return Err(PayloadParseError(format!(
+                            "Invalid \\xHH escape sequence at index {pos}"
+                        )));
+                    }
+                }
+            }
+            other => {
+                return Err(PayloadParseError(format!(
+                    "Unknown escape '\\{other}' at index {pos}"
+                )));
+            }
+        }
+    }
+    flush_literal(&mut literal_chunk, &mut out)?;
+    Ok(out)
 }
 
 /// Formats a byte slice as space-separated uppercase hexadecimal bytes.
@@ -478,15 +759,67 @@ fn append_printable_str(out: &mut String, text: &str, show_control_tokens: bool)
     }
 }
 
-/// Formats bytes according to the active [`DisplayMode`].
+/// Formats a byte slice into a single-line human-readable text representation using `encoding`.
+pub fn format_text_encoded(
+    bytes: &[u8],
+    encoding: CharEncoding,
+    show_control_tokens: bool,
+) -> String {
+    if encoding == CharEncoding::Utf8 {
+        return format_ascii_clean(bytes, show_control_tokens);
+    }
+
+    let trimmed = if show_control_tokens
+        || matches!(encoding, CharEncoding::Utf16Le | CharEncoding::Utf16Be)
+    {
+        bytes
+    } else if let Some(stripped) = bytes.strip_suffix(b"\r\n") {
+        stripped
+    } else if let Some(stripped) = bytes.strip_suffix(b"\n") {
+        stripped
+    } else if let Some(stripped) = bytes.strip_suffix(b"\r") {
+        stripped
+    } else {
+        bytes
+    };
+
+    let decoded = decode_bytes_with_encoding(trimmed, encoding);
+    let cleaned = if !show_control_tokens
+        && matches!(encoding, CharEncoding::Utf16Le | CharEncoding::Utf16Be)
+    {
+        decoded
+            .strip_suffix("\r\n")
+            .or_else(|| decoded.strip_suffix('\n'))
+            .or_else(|| decoded.strip_suffix('\r'))
+            .unwrap_or(&decoded)
+    } else {
+        &decoded
+    };
+
+    let mut out = String::with_capacity(cleaned.len());
+    append_printable_str(&mut out, cleaned, show_control_tokens);
+    out
+}
+
+/// Formats bytes according to the active [`DisplayMode`] (UTF-8 default).
 pub fn format_bytes(bytes: &[u8], mode: DisplayMode, show_control_tokens: bool) -> String {
+    format_bytes_encoded(bytes, mode, CharEncoding::Utf8, show_control_tokens)
+}
+
+/// Formats bytes according to the active [`DisplayMode`] and [`CharEncoding`].
+pub fn format_bytes_encoded(
+    bytes: &[u8],
+    mode: DisplayMode,
+    encoding: CharEncoding,
+    show_control_tokens: bool,
+) -> String {
     match mode {
-        DisplayMode::Ascii => format_ascii_clean(bytes, show_control_tokens),
+        DisplayMode::Ascii => format_text_encoded(bytes, encoding, show_control_tokens),
         DisplayMode::Hex => format_hex_upper(bytes),
         DisplayMode::Mixed => {
             let hex = format_hex_upper(bytes);
-            let ascii = format_ascii_clean(bytes, show_control_tokens);
-            format!("{hex}  |  {ascii}")
+            let txt = format_text_encoded(bytes, encoding, show_control_tokens);
+            format!("{hex}  |  {txt}")
         }
     }
 }
@@ -594,5 +927,37 @@ mod tests {
         assert_eq!(text, "€··OK");
         let with_tokens = format_ascii_clean(&mixed_bytes, true);
         assert_eq!(with_tokens, "€\\xFF\\xFEOK␍␊");
+    }
+
+    #[test]
+    fn encodes_and_decodes_gbk_gb18030_utf16_and_shift_jis() {
+        // GBK roundtrip
+        let gbk_bytes = encode_text_with_encoding("串口OK", CharEncoding::Gbk).unwrap();
+        assert_eq!(gbk_bytes, vec![0xB4, 0xAE, 0xBF, 0xDA, b'O', b'K']);
+        assert_eq!(
+            format_text_encoded(&gbk_bytes, CharEncoding::Gbk, false),
+            "串口OK"
+        );
+
+        // Unmappable emoji in GBK rejected cleanly instead of sending HTML entities
+        assert!(encode_text_with_encoding("🙂", CharEncoding::Gbk).is_err());
+        // GB18030 covers full Unicode BMP + SMP
+        assert!(encode_text_with_encoding("🙂", CharEncoding::Gb18030).is_ok());
+
+        // UTF-16LE roundtrip with CRLF
+        let utf16_pkt = build_tx_payload_encoded(
+            "AT",
+            TxMode::Ascii,
+            CharEncoding::Utf16Le,
+            LineEnding::CrLf,
+            ChecksumAlgo::None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(utf16_pkt, vec![b'A', 0, b'T', 0, b'\r', 0, b'\n', 0]);
+        assert_eq!(
+            format_text_encoded(&utf16_pkt, CharEncoding::Utf16Le, false),
+            "AT"
+        );
     }
 }
