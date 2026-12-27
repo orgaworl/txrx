@@ -1,0 +1,821 @@
+//! Three-column, daylight-first GPUI serial debugging workbench powered by `gpui-component`.
+//!
+//! Module layout:
+//! - [`keybindings`]: GPUI actions, customizable shortcut slots, and live keymap rebinding.
+//! - [`terminal_capture`]: Hidden IME/keyboard input capture entity for live Terminal Mode typing.
+//! - [`session_io`]: Serial port lifecycle, async I/O event ingestion, auto-reconnect, modem lines, and log export.
+//! - [`terminal_ops`]: Terminal viewport scroll math, character selection, clipboard ops, and keyword search.
+//! - [`presets`]: Manual composer transmission, TX history, periodic loops, and quick-send presets.
+//! - [`left_panel`]: Column 1 (Serial config, encoding, modem lines, view & colorize toggles).
+//! - [`viewport_terminal`]: Column 2 top (Header, Search Bar, TTY / HEX / Split view, context menu).
+//! - [`viewport_framed`]: Column 2 Framed Log Mode list and clickable Frame Inspector.
+//! - [`composer`]: Column 2 bottom (Multi-line auto-grow input, Text/HEX, EOL, CRC, file streaming).
+//! - [`right_panel`]: Column 3 (Quick-Send Presets with in-place editor & Manual/Timer switches).
+//! - [`settings_modal`]: Centered Settings modal (Themes, Nord/One Dark, language, RX/TX colorize, shortcuts).
+
+mod composer;
+mod keybindings;
+mod left_panel;
+mod presets;
+mod right_panel;
+mod session_io;
+mod settings_modal;
+mod terminal_capture;
+mod terminal_ops;
+mod viewport_framed;
+mod viewport_terminal;
+
+pub use keybindings::*;
+pub use terminal_capture::*;
+
+use crate::config::{WorkMode, WorkspaceConfig};
+use crate::framing::{FrameAccumulator, LogBuffer, LogEntry};
+use crate::i18n::I18n;
+use crate::protocol::LineEnding;
+use crate::serial::{
+    ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT, discover_ports,
+};
+use crate::terminal::{TerminalMatch, TerminalScreen};
+use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
+use crate::ui_widgets::DisplayRow;
+use gpui::{
+    App, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    Styled, Subscription, Task, TextRun, UniformListScrollHandle, Window, div, font, prelude::*,
+    px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
+use std::cell::Cell;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+pub(crate) const MAX_PAUSED_QUEUE: usize = 5_000;
+pub(crate) const MAX_SEND_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const WRAP_COLUMN_WIDTH: usize = 84;
+pub(crate) const TERM_ROW_HEIGHT: f32 = 20.0;
+pub(crate) const TERM_PAD_X: f32 = 10.0;
+pub(crate) const TERM_PAD_Y: f32 = 4.0;
+pub(crate) const TERM_DEFAULT_CHAR_W: f32 = 7.22;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting { attempt: u32 },
+}
+
+impl ConnectionState {
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Connected)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Connecting | Self::Connected | Self::Reconnecting { .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FileTransferStatus {
+    pub file_name: String,
+    pub sent_bytes: usize,
+    pub total_bytes: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionPane {
+    Tty,
+    Hex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TermPos {
+    pub row: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSelection {
+    pub pane: SelectionPane,
+    pub anchor: TermPos,
+    pub focus: TermPos,
+}
+
+impl TerminalSelection {
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.focus
+    }
+
+    pub fn normalized(&self) -> (TermPos, TermPos) {
+        if (self.anchor.row, self.anchor.col) <= (self.focus.row, self.focus.col) {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TerminalContextMenu {
+    pub position: Point<Pixels>,
+    pub pane: SelectionPane,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HScrollDrag {
+    pane: SelectionPane,
+    start_mouse_x: f32,
+    start_scroll_x: f32,
+    track_width: f32,
+    max_scroll: f32,
+}
+
+pub struct SerialWorkspace {
+    pub focus_handle: FocusHandle,
+    pub config: WorkspaceConfig,
+    pub ports: Vec<PortInfoEntry>,
+    pub connection: ConnectionState,
+
+    // Hardware pin levels
+    pub dtr_level: bool,
+    pub rts_level: bool,
+    pub modem_lines: ModemLines,
+
+    // Packet framing + ring buffer + display cache
+    pub accumulator: FrameAccumulator,
+    pub log_buffer: LogBuffer,
+    pub paused: bool,
+    pub paused_queue: VecDeque<LogEntry>,
+    pub paused_terminal_bytes: Vec<u8>,
+    pub filter_query: String,
+    pub display_rows: Vec<DisplayRow>,
+    pub display_dirty: bool,
+    pub selected_entry_id: Option<u64>,
+    pub log_scroll: UniformListScrollHandle,
+
+    // Interactive Terminal Mode screen buffer
+    pub terminal_screen: TerminalScreen,
+    pub terminal_scroll: UniformListScrollHandle,
+    pub terminal_capture: Entity<TerminalInputCapture>,
+    pub columns_resize_state: Entity<ResizableState>,
+    pub tty_hex_resize_state: Entity<ResizableState>,
+    pub term_vscroll_px: f32,
+    pub term_stick_to_bottom: bool,
+    pub term_tty_hscroll_px: f32,
+    pub term_hex_hscroll_px: f32,
+    term_char_width_px: f32,
+    term_char_width_measured: bool,
+    tty_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
+    hex_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub terminal_selection: Option<TerminalSelection>,
+    pub terminal_selecting: bool,
+    pub term_context_menu: Option<TerminalContextMenu>,
+    term_hscroll_drag: Option<HScrollDrag>,
+    pending_focus_terminal: bool,
+
+    // Keyword Search Bar state (works across Terminal TTY/HEX and Framed Log)
+    pub show_search_bar: bool,
+    pub search_query: String,
+    pub search_matches: Vec<TerminalMatch>,
+    pub framed_search_rows: Vec<usize>,
+    pub search_cursor: usize,
+
+    // Live throughput meters
+    last_rate_sample: Instant,
+    last_rx_bytes_sample: u64,
+    last_tx_bytes_sample: u64,
+    pub rx_rate_bps: f64,
+    pub tx_rate_bps: f64,
+
+    // Status, validation & transfer state
+    pub status_message: String,
+    pub status_is_error: bool,
+    pub baud_invalid: bool,
+    pub tx_invalid: bool,
+    pub periodic_invalid: bool,
+    pub quick_interval_invalid: bool,
+    pub periodic_active: bool,
+    pub file_transfer: Option<FileTransferStatus>,
+    pub history_cursor: Option<usize>,
+    pub editing_quick_idx: Option<usize>,
+    pub show_settings: bool,
+    pub settings_tab: SettingsTab,
+    pub recording_shortcut: Option<ShortcutSlot>,
+    pub persist_enabled: bool,
+    suppress_tx_change: bool,
+    suppress_quick_change: bool,
+
+    // gpui-component InputState Entities
+    pub port_input: Entity<InputState>,
+    pub baud_input: Entity<InputState>,
+    pub filter_input: Entity<InputState>,
+    pub search_input: Entity<InputState>,
+    pub tx_input: Entity<InputState>,
+    pub periodic_input: Entity<InputState>,
+    pub quick_name_input: Entity<InputState>,
+    pub quick_payload_input: Entity<InputState>,
+    pub quick_interval_input: Entity<InputState>,
+
+    // Active handles & tasks
+    session: Option<SerialSession>,
+    _io_task: Option<Task<()>>,
+    _ticker_task: Option<Task<()>>,
+    _periodic_task: Option<Task<()>>,
+    active_preset_timers: BTreeMap<usize, Task<()>>,
+    _reconnect_task: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for SerialWorkspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl SerialWorkspace {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_options(WorkspaceConfig::load(), true, true, window, cx)
+    }
+
+    pub fn with_config(
+        config: WorkspaceConfig,
+        spawn_ticker: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_options(config, spawn_ticker, false, window, cx)
+    }
+
+    pub fn with_options(
+        mut config: WorkspaceConfig,
+        spawn_ticker: bool,
+        persist_enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        config.sanitize();
+        // Bind saved/default keyboard shortcuts and sync Daylight / Nord / One Dark theme + locale.
+        bind_workspace_keys_with(&config.keybindings, cx);
+        sync_component_theme_and_locale(
+            config.theme,
+            config.dark_preset,
+            config.lang,
+            Some(window),
+            cx,
+        );
+
+        let t = I18n::new(config.lang);
+        let ports = discover_ports();
+
+        if config.serial.port_name.is_empty()
+            || !ports.iter().any(|p| p.name == config.serial.port_name)
+        {
+            if let Some(first) = ports.first() {
+                config.serial.port_name = first.name.clone();
+            } else {
+                config.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
+            }
+        }
+
+        let port_str = config.serial.port_name.clone();
+        let baud_str = config.serial.baud_rate.to_string();
+        let periodic_str = config.periodic_interval_ms.to_string();
+        let tx_placeholder = Self::tx_placeholder_for(config.tx_mode, t);
+
+        let port_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t.port_placeholder())
+                .default_value(port_str)
+        });
+        let baud_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t.baud_placeholder())
+                .default_value(baud_str)
+        });
+        let filter_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t.filter_placeholder())
+                .clean_on_escape()
+        });
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t.search_placeholder()));
+        let tx_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .auto_grow(1, 4)
+                .placeholder(tx_placeholder)
+        });
+        let periodic_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("ms")
+                .default_value(periodic_str)
+        });
+        let quick_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t.preset_name_placeholder()));
+        let quick_payload_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t.preset_payload_placeholder()));
+        let quick_interval_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("ms")
+                .default_value("1000")
+        });
+        let terminal_capture = cx.new(|cx| TerminalInputCapture::new(window, cx));
+        let columns_resize_state = cx.new(|_| ResizableState::default());
+        let tty_hex_resize_state = cx.new(|_| ResizableState::default());
+
+        let mut subscriptions = Vec::new();
+        subscriptions.push(cx.observe(&terminal_capture, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&columns_resize_state, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&tty_hex_resize_state, |_, _, cx| cx.notify()));
+
+        subscriptions.push(
+            cx.subscribe(&port_input, |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    let val = state.read(cx).value();
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() && !this.connection.is_busy() {
+                        this.config.serial.port_name = trimmed.to_string();
+                        this.persist_config();
+                        cx.notify();
+                    }
+                }
+            }),
+        );
+
+        subscriptions.push(
+            cx.subscribe(&baud_input, |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    let val = state.read(cx).value();
+                    let trimmed = val.trim();
+                    if let Ok(rate) = trimmed.parse::<u32>()
+                        && (50..=20_000_000).contains(&rate)
+                    {
+                        this.config.serial.baud_rate = rate;
+                        this.baud_invalid = false;
+                        this.persist_config();
+                    } else {
+                        this.baud_invalid = true;
+                    }
+                    cx.notify();
+                }
+            }),
+        );
+
+        subscriptions.push(
+            cx.subscribe(&filter_input, |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    this.filter_query = state.read(cx).value().trim().to_string();
+                    this.display_dirty = true;
+                    this.rebuild_display_rows_if_needed();
+                    this.recompute_search_matches();
+                    cx.notify();
+                }
+            }),
+        );
+
+        subscriptions.push(
+            cx.subscribe(&search_input, |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.search_query = state.read(cx).value().to_string();
+                    this.search_cursor = 0;
+                    this.recompute_search_matches();
+                    if this.search_match_count() > 0 {
+                        this.scroll_to_active_search_match();
+                    }
+                    cx.notify();
+                }
+            }),
+        );
+
+        subscriptions.push(cx.subscribe(&tx_input, |this, state, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                if !this.suppress_tx_change {
+                    this.history_cursor = None;
+                }
+                let txt = state.read(cx).value().to_string();
+                this.sync_tx_validation_state(&txt);
+                cx.notify();
+            }
+        }));
+
+        subscriptions.push(
+            cx.subscribe(&periodic_input, |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    let val = state.read(cx).value();
+                    if let Ok(ms) = val.trim().parse::<u64>()
+                        && (10..=3_600_000).contains(&ms)
+                    {
+                        this.config.periodic_interval_ms = ms;
+                        this.periodic_invalid = false;
+                        this.persist_config();
+                        if this.periodic_active {
+                            this.restart_periodic_timer(cx);
+                        }
+                    } else {
+                        this.periodic_invalid = true;
+                    }
+                    cx.notify();
+                }
+            }),
+        );
+
+        subscriptions.push(
+            cx.subscribe(&quick_name_input, |this, state, ev: &InputEvent, cx| {
+                if !this.suppress_quick_change
+                    && matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. })
+                    && let Some(idx) = this.editing_quick_idx
+                {
+                    let val = state.read(cx).value().to_string();
+                    if let Some(slot) = this.config.quick_commands.get_mut(idx) {
+                        slot.name = val;
+                        this.persist_config();
+                        cx.notify();
+                    }
+                }
+            }),
+        );
+
+        subscriptions.push(cx.subscribe(
+            &quick_payload_input,
+            |this, state, ev: &InputEvent, cx| {
+                if !this.suppress_quick_change
+                    && matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. })
+                    && let Some(idx) = this.editing_quick_idx
+                {
+                    let val = state.read(cx).value().to_string();
+                    if let Some(slot) = this.config.quick_commands.get_mut(idx) {
+                        slot.payload = val;
+                        this.persist_config();
+                        cx.notify();
+                    }
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe(
+            &quick_interval_input,
+            |this, state, ev: &InputEvent, cx| {
+                if !this.suppress_quick_change
+                    && matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. })
+                    && let Some(idx) = this.editing_quick_idx
+                {
+                    let val = state.read(cx).value();
+                    if let Ok(ms) = val.trim().parse::<u64>()
+                        && (10..=3_600_000).contains(&ms)
+                    {
+                        this.quick_interval_invalid = false;
+                        if let Some(slot) = this.config.quick_commands.get_mut(idx) {
+                            slot.interval_ms = ms;
+                            this.persist_config();
+                        }
+                        if this.is_preset_timer_running(idx) {
+                            this.start_preset_timer(idx, cx);
+                        }
+                    } else {
+                        this.quick_interval_invalid = true;
+                    }
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe(
+            &terminal_capture,
+            |this, _, ev: &TerminalInputEvent, cx| match ev {
+                TerminalInputEvent::SendText(txt) => {
+                    this.send_terminal_live_text(txt, cx);
+                }
+                TerminalInputEvent::SendRaw(raw) => {
+                    this.send_terminal_raw_bytes(raw, cx);
+                }
+                TerminalInputEvent::SendEnter => {
+                    let eol = if this.config.line_ending == LineEnding::None {
+                        &b"\r"[..]
+                    } else {
+                        this.config.line_ending.bytes()
+                    };
+                    this.send_terminal_raw_bytes(eol, cx);
+                }
+                TerminalInputEvent::CopyTranscript => {
+                    this.copy_terminal_selection_or_all(cx);
+                }
+            },
+        ));
+
+        let ticker_task = if spawn_ticker {
+            Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(25))
+                        .await;
+                    let alive = this
+                        .update(cx, |ws, cx| {
+                            ws.on_periodic_tick(cx);
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
+        let dtr = config.serial.dtr_on_open;
+        let rts = config.serial.rts_on_open;
+        let framing = config.framing_mode;
+        let ready_msg = t.ready().to_string();
+
+        Self {
+            focus_handle: cx.focus_handle(),
+            config,
+            ports,
+            connection: ConnectionState::Disconnected,
+            dtr_level: dtr,
+            rts_level: rts,
+            modem_lines: ModemLines::default(),
+            accumulator: FrameAccumulator::new(framing),
+            log_buffer: LogBuffer::default(),
+            paused: false,
+            paused_queue: VecDeque::new(),
+            paused_terminal_bytes: Vec::new(),
+            filter_query: String::new(),
+            display_rows: Vec::new(),
+            display_dirty: false,
+            selected_entry_id: None,
+            log_scroll: UniformListScrollHandle::new(),
+            terminal_screen: TerminalScreen::default(),
+            terminal_scroll: UniformListScrollHandle::new(),
+            terminal_capture,
+            columns_resize_state,
+            tty_hex_resize_state,
+            term_vscroll_px: 0.0,
+            term_stick_to_bottom: true,
+            term_tty_hscroll_px: 0.0,
+            term_hex_hscroll_px: 0.0,
+            term_char_width_px: TERM_DEFAULT_CHAR_W,
+            term_char_width_measured: false,
+            tty_pane_bounds: Rc::new(Cell::new(Bounds::default())),
+            hex_pane_bounds: Rc::new(Cell::new(Bounds::default())),
+            terminal_selection: None,
+            terminal_selecting: false,
+            term_context_menu: None,
+            term_hscroll_drag: None,
+            pending_focus_terminal: false,
+            show_search_bar: false,
+            search_query: String::new(),
+            search_matches: Vec::new(),
+            framed_search_rows: Vec::new(),
+            search_cursor: 0,
+            last_rate_sample: Instant::now(),
+            last_rx_bytes_sample: 0,
+            last_tx_bytes_sample: 0,
+            rx_rate_bps: 0.0,
+            tx_rate_bps: 0.0,
+            status_message: ready_msg,
+            status_is_error: false,
+            baud_invalid: false,
+            tx_invalid: false,
+            periodic_invalid: false,
+            quick_interval_invalid: false,
+            periodic_active: false,
+            file_transfer: None,
+            history_cursor: None,
+            editing_quick_idx: None,
+            show_settings: false,
+            settings_tab: SettingsTab::Appearance,
+            recording_shortcut: None,
+            persist_enabled,
+            suppress_tx_change: false,
+            suppress_quick_change: false,
+            port_input,
+            baud_input,
+            filter_input,
+            search_input,
+            tx_input,
+            periodic_input,
+            quick_name_input,
+            quick_payload_input,
+            quick_interval_input,
+            session: None,
+            _io_task: None,
+            _ticker_task: ticker_task,
+            _periodic_task: None,
+            active_preset_timers: BTreeMap::new(),
+            _reconnect_task: None,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+impl Render for SerialWorkspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.term_char_width_measured {
+            self.term_char_width_measured = true;
+            let run = TextRun {
+                len: 10,
+                font: font(platform_mono_font()),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped =
+                window
+                    .text_system()
+                    .shape_line("MMMMMMMMMM".into(), px(12.), &[run], None);
+            let measured = f32::from(shaped.width) / 10.0;
+            if (4.0..=16.0).contains(&measured) {
+                self.term_char_width_px = measured;
+            }
+        }
+
+        if self.pending_focus_terminal {
+            self.pending_focus_terminal = false;
+            let handle = self.terminal_capture.focus_handle(cx);
+            window.focus(&handle);
+            self.terminal_capture.update(cx, |_, cx| cx.notify());
+        }
+
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let left_col = self.render_left_config_column(cx);
+        let center_col = self.render_center_column(window, cx);
+        let right_col = self.render_right_presets_column(cx);
+        let settings_modal = if self.show_settings {
+            Some(self.render_settings_modal(cx))
+        } else {
+            None
+        };
+        let term_ctx_menu = self
+            .term_context_menu
+            .map(|menu| self.render_terminal_context_menu(menu, window, cx));
+
+        div()
+            .id("serial-workspace-root")
+            .key_context(if self.recording_shortcut.is_some() {
+                "ShortcutRecorder"
+            } else {
+                "SerialWorkspace"
+            })
+            .track_focus(&self.focus_handle)
+            .relative()
+            .flex()
+            .flex_row()
+            .size_full()
+            .bg(p.bg_app)
+            .text_color(p.text_primary)
+            // Global mouse drag tracking for terminal character selection & horizontal scrollbar drag
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if let Some(drag) = this.term_hscroll_drag {
+                    let delta_mouse = f32::from(ev.position.x) - drag.start_mouse_x;
+                    let ratio = delta_mouse / drag.track_width.max(1.0);
+                    let next =
+                        (drag.start_scroll_x + ratio * drag.max_scroll).clamp(0.0, drag.max_scroll);
+                    match drag.pane {
+                        SelectionPane::Tty => this.term_tty_hscroll_px = next,
+                        SelectionPane::Hex => this.term_hex_hscroll_px = next,
+                    }
+                    cx.notify();
+                    return;
+                }
+                if this.terminal_selecting
+                    && let Some(mut sel) = this.terminal_selection
+                {
+                    let next_focus = this.point_to_term_pos(sel.pane, ev.position);
+                    if sel.focus != next_focus {
+                        sel.focus = next_focus;
+                        this.terminal_selection = Some(sel);
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    let mut changed = false;
+                    if this.term_hscroll_drag.is_some() {
+                        this.term_hscroll_drag = None;
+                        changed = true;
+                    }
+                    if this.terminal_selecting {
+                        this.terminal_selecting = false;
+                        if let Some(sel) = this.terminal_selection
+                            && sel.is_empty()
+                        {
+                            this.terminal_selection = None;
+                        }
+                        changed = true;
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                }),
+            )
+            // Intercept keystrokes when Settings modal or Context Menu is open
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if this.term_context_menu.is_some()
+                    && ev.keystroke.key == "escape"
+                    && !ev.keystroke.modifiers.modified()
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    this.term_context_menu = None;
+                    cx.notify();
+                    return;
+                }
+                if !this.show_settings {
+                    return;
+                }
+                if let Some(slot) = this.recording_shortcut {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
+                        this.recording_shortcut = None;
+                        cx.notify();
+                        return;
+                    }
+                    if let Some(spec) = keystroke_to_binding_spec(&ev.keystroke) {
+                        this.recording_shortcut = None;
+                        this.update_shortcut(slot, spec, cx);
+                    }
+                    return;
+                }
+                if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    this.show_settings = false;
+                    cx.notify();
+                }
+            }))
+            // Global keyboard actions
+            .on_action(cx.listener(|this, _: &ToggleConnection, _, cx| {
+                this.toggle_connection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearTerminal, _, cx| {
+                this.clear_terminal(cx);
+            }))
+            .on_action(cx.listener(|this, _: &TransmitNow, _, cx| {
+                this.transmit_composer_payload(cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddComposerToPresets, window, cx| {
+                this.add_composer_to_presets(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusFilterInput, window, cx| {
+                this.open_search_bar(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusTxInput, window, cx| {
+                this.tx_input.update(cx, |i, cx| i.focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &RefreshPortList, window, cx| {
+                this.refresh_ports(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExportTextLog, _, cx| {
+                this.prompt_save_log(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleThemeMode, window, cx| {
+                this.toggle_theme(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleLanguage, window, cx| {
+                this.toggle_language(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchWorkMode, window, cx| {
+                let next = match this.config.work_mode {
+                    WorkMode::Direct => WorkMode::Terminal,
+                    WorkMode::Terminal => WorkMode::Direct,
+                };
+                this.set_work_mode(next, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.toggle_settings(cx);
+            }))
+            // Resizable 3-column split workbench (drag either boundary to adjust widths)
+            .child(
+                h_resizable("workspace-columns")
+                    .with_state(&self.columns_resize_state)
+                    .child(
+                        resizable_panel()
+                            .size(px(236.))
+                            .size_range(px(196.)..px(380.))
+                            .child(left_col),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(320.)..Pixels::MAX)
+                            .child(center_col),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(px(266.))
+                            .size_range(px(210.)..px(440.))
+                            .child(right_col),
+                    ),
+            )
+            .children(settings_modal)
+            .children(term_ctx_menu)
+    }
+}
