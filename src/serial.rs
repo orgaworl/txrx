@@ -342,7 +342,7 @@ impl VirtualLoopbackEndpoint {
         if trimmed.eq_ignore_ascii_case("AT") {
             Some(b"OK\r\n")
         } else if trimmed.eq_ignore_ascii_case("AT+GMR") {
-            Some(b"GPUI-SERIAL VIRTUAL UART v0.1.0\r\nOK\r\n")
+            Some(b"TXRX VIRTUAL UART v0.1.0\r\nOK\r\n")
         } else if trimmed.eq_ignore_ascii_case("PING") {
             Some(b"PONG\r\n")
         } else if trimmed.eq_ignore_ascii_case("HELP") {
@@ -422,7 +422,7 @@ impl SerialSession {
         let shutdown_flag = Arc::clone(&shutdown);
 
         let handle = thread::Builder::new()
-            .name("gpui-serial-io".to_string())
+            .name("txrx-io".to_string())
             .spawn(move || {
                 run_worker(&config, &cmd_rx, &event_tx, &shutdown_flag);
             })
@@ -452,7 +452,7 @@ impl SerialSession {
         let port_name = port_name.into();
 
         let handle = thread::Builder::new()
-            .name("gpui-serial-mock-io".to_string())
+            .name("txrx-mock-io".to_string())
             .spawn(move || {
                 let _ = event_tx.send_blocking(IoEvent::Connected {
                     port_name: port_name.clone(),

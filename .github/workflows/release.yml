@@ -19,15 +19,15 @@ jobs:
         include:
           - os: macos-latest
             target: macos-aarch64
-            bin: gpui-serial
+            bin: txrx
             archive: tar.gz
           - os: ubuntu-latest
             target: linux-x86_64
-            bin: gpui-serial
+            bin: txrx
             archive: tar.gz
           - os: windows-latest
             target: windows-x86_64
-            bin: gpui-serial.exe
+            bin: txrx.exe
             archive: zip
 
     steps:
@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME:-dev}"
-          NAME="gpui-serial-${TAG}-${{ matrix.target }}"
+          NAME="txrx-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/${NAME}"
           cp "target/release/${{ matrix.bin }}" "dist/${NAME}/"
           cp README.md LICENSE "dist/${NAME}/"
@@ -95,7 +95,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
-          $name = "gpui-serial-$tag-${{ matrix.target }}"
+          $name = "txrx-$tag-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/release/${{ matrix.bin }}" "dist/$name/"
           Copy-Item "README.md", "LICENSE" "dist/$name/"
@@ -140,7 +140,7 @@ jobs:
             fi
             gh release create "$TAG" release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "gpui-serial $TAG" \
+              --title "txrx $TAG" \
               --generate-notes \
               "${EXTRA_ARGS[@]}"
           fi

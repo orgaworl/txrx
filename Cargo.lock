@@ -2369,25 +2369,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-serial"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel 2.5.0",
- "chrono",
- "encoding_rs",
- "gpui",
- "gpui-component",
- "gpui-component-assets",
- "libc",
- "serde",
- "serde_json",
- "serialport",
- "tempfile",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "gpui_collections"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6380,6 +6361,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "txrx"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel 2.5.0",
+ "chrono",
+ "encoding_rs",
+ "gpui",
+ "gpui-component",
+ "gpui-component-assets",
+ "libc",
+ "serde",
+ "serde_json",
+ "serialport",
+ "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

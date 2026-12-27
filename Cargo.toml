@@ -1,11 +1,11 @@
 [package]
-name = "gpui-serial"
+name = "txrx"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "A fast, minimalist, cross-platform serial port debugging assistant built with GPUI."
+description = "A fast, minimalist, cross-platform serial port debugging workbench built with GPUI."
 license = "MIT"
-repository = "https://github.com/orgaworl/gpui-serial"
+repository = "https://github.com/orgaworl/txrx"
 readme = "README.md"
 keywords = ["serial", "uart", "gpui", "terminal", "embedded"]
 categories = ["development-tools::debugging", "gui", "hardware-support"]

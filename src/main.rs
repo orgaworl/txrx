@@ -8,12 +8,12 @@ use gpui::{
     WindowOptions, prelude::*, px, size,
 };
 use gpui_component::Root;
-use gpui_serial::app::{
+use txrx::app::{
     AddComposerToPresets, ClearTerminal, ExportTextLog, FocusFilterInput, OpenSettings, QuitApp,
     RefreshPortList, SerialWorkspace, SwitchWorkMode, ToggleConnection, ToggleLanguage,
     ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset, bind_workspace_keys,
 };
-use gpui_serial::config::{WorkMode, WorkspaceConfig};
+use txrx::config::{WorkMode, WorkspaceConfig};
 
 fn main() {
     Application::new()
@@ -28,11 +28,11 @@ fn main() {
 
             cx.set_menus(vec![
                 Menu {
-                    name: "GPUI Serial".into(),
+                    name: "txrx".into(),
                     items: vec![
                         MenuItem::action("Settings...", OpenSettings),
                         MenuItem::separator(),
-                        MenuItem::action("Quit GPUI Serial", QuitApp),
+                        MenuItem::action("Quit txrx", QuitApp),
                     ],
                 },
                 Menu {
@@ -89,7 +89,7 @@ fn main() {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         window_min_size: Some(size(px(820.), px(480.))),
                         titlebar: Some(TitlebarOptions {
-                            title: Some("GPUI Serial".into()),
+                            title: Some("txrx".into()),
                             ..Default::default()
                         }),
                         ..Default::default()
@@ -107,13 +107,13 @@ fn main() {
                         cx.new(|cx| Root::new(workspace, window, cx))
                     },
                 )
-                .expect("failed to open GPUI Serial main window");
+                .expect("failed to open txrx main window");
 
             let _ = window.update(cx, |_, _, cx| {
                 cx.activate(true);
             });
 
-            let smoke_ms = std::env::var("GPUI_SERIAL_SMOKE_TEST_MS")
+            let smoke_ms = std::env::var("TXRX_SMOKE_TEST_MS")
                 .ok()
                 .and_then(|s| s.parse::<u64>().ok())
                 .or_else(|| {
@@ -126,7 +126,7 @@ fn main() {
                 let _ = window.update(cx, |_, window, cx| {
                     ws.update(cx, |ws, cx| {
                         ws.persist_enabled = false;
-                        ws.set_port_name(gpui_serial::serial::VIRTUAL_LOOPBACK_PORT, window, cx);
+                        ws.set_port_name(txrx::serial::VIRTUAL_LOOPBACK_PORT, window, cx);
                         ws.connect_port(cx);
                     });
                 });

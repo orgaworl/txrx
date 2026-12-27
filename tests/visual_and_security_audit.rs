@@ -10,21 +10,21 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Root, Sizable};
-use gpui_serial::app::{
+use std::time::{Duration, Instant};
+use txrx::app::{
     AddComposerToPresets, ClearTerminal, ConnectionState, FocusFilterInput, SerialWorkspace,
     TermEnter, ToggleThemeMode, ZoomIn, ZoomReset, bind_workspace_keys,
 };
-use gpui_serial::config::{ThemeMode, ThemePalette, WorkMode, WorkspaceConfig};
-use gpui_serial::framing::{
+use txrx::config::{ThemeMode, ThemePalette, WorkMode, WorkspaceConfig};
+use txrx::framing::{
     DEFAULT_MAX_LOG_ENTRIES, FrameAccumulator, FramingMode, LogBuffer, MAX_TOTAL_BUFFERED_BYTES,
 };
-use gpui_serial::i18n::UiLang;
-use gpui_serial::protocol::{
+use txrx::i18n::UiLang;
+use txrx::protocol::{
     CharEncoding, ChecksumAlgo, DisplayMode, LineEnding, TxMode, build_tx_payload_encoded,
     expand_ascii_escapes, format_bytes_encoded, parse_hex_input,
 };
-use gpui_serial::serial::VIRTUAL_LOOPBACK_PORT;
-use std::time::{Duration, Instant};
+use txrx::serial::VIRTUAL_LOOPBACK_PORT;
 
 fn assert_within_viewport(name: &str, b: Bounds<Pixels>, width: f32, height: f32) {
     assert!(
@@ -1006,7 +1006,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
             w.log_buffer
                 .entries()
                 .iter()
-                .any(|e| e.kind == gpui_serial::framing::EntryKind::Rx && e.bytes == expected_gbk)
+                .any(|e| e.kind == txrx::framing::EntryKind::Rx && e.bytes == expected_gbk)
         }) {
             break;
         }
@@ -1017,7 +1017,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
             .log_buffer
             .entries()
             .iter()
-            .find(|e| e.kind == gpui_serial::framing::EntryKind::Rx && e.bytes == expected_gbk)
+            .find(|e| e.kind == txrx::framing::EntryKind::Rx && e.bytes == expected_gbk)
             .expect("expected GBK RX entry");
         assert_eq!(rx_entry.bytes, expected_gbk);
         assert!(w.terminal_screen.export_all_text().contains("串口测试"));
@@ -1202,10 +1202,10 @@ fn memory_cap_multi_encoding_and_malformed_input_fuzz_stress_test() {
 #[cfg(unix)]
 #[test]
 fn real_posix_pty_hardware_endpoint_roundtrip_and_chunked_file_transfer() {
-    use gpui_serial::config::SerialConfig;
-    use gpui_serial::serial::{IoCommand, IoEvent, SerialSession};
     use serialport::SerialPort;
     use std::io::{Read, Write};
+    use txrx::config::SerialConfig;
+    use txrx::serial::{IoCommand, IoEvent, SerialSession};
 
     let (mut master, slave) = serialport::TTYPort::pair().expect("failed to create POSIX PTY pair");
     master

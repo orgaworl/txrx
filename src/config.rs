@@ -483,16 +483,11 @@ impl Default for WorkspaceConfig {
 }
 
 impl WorkspaceConfig {
-    /// Returns the OS-appropriate user configuration file path.
-    pub fn default_path() -> Option<PathBuf> {
+    fn config_path_for(dir_name: &str) -> Option<PathBuf> {
         #[cfg(target_os = "windows")]
         {
             if let Some(appdata) = std::env::var_os("APPDATA") {
-                return Some(
-                    PathBuf::from(appdata)
-                        .join("gpui-serial")
-                        .join("config.json"),
-                );
+                return Some(PathBuf::from(appdata).join(dir_name).join("config.json"));
             }
         }
 
@@ -503,7 +498,7 @@ impl WorkspaceConfig {
                     PathBuf::from(home)
                         .join("Library")
                         .join("Application Support")
-                        .join("gpui-serial")
+                        .join(dir_name)
                         .join("config.json"),
                 );
             }
@@ -512,13 +507,13 @@ impl WorkspaceConfig {
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-                return Some(PathBuf::from(xdg).join("gpui-serial").join("config.json"));
+                return Some(PathBuf::from(xdg).join(dir_name).join("config.json"));
             }
             if let Some(home) = std::env::var_os("HOME") {
                 return Some(
                     PathBuf::from(home)
                         .join(".config")
-                        .join("gpui-serial")
+                        .join(dir_name)
                         .join("config.json"),
                 );
             }
@@ -527,11 +522,24 @@ impl WorkspaceConfig {
         None
     }
 
+    /// Returns the OS-appropriate user configuration file path.
+    pub fn default_path() -> Option<PathBuf> {
+        Self::config_path_for("txrx")
+    }
+
     pub fn load() -> Self {
-        let Some(path) = Self::default_path() else {
-            return Self::default();
-        };
-        Self::load_from(&path)
+        if let Some(path) = Self::default_path()
+            && path.exists()
+        {
+            return Self::load_from(&path);
+        }
+        // Seamless migration from legacy `gpui-serial` config path if present
+        if let Some(legacy) = Self::config_path_for("gpui-serial")
+            && legacy.exists()
+        {
+            return Self::load_from(&legacy);
+        }
+        Self::default()
     }
 
     pub fn load_from(path: &std::path::Path) -> Self {

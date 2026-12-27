@@ -1,28 +1,28 @@
 <div align="center">
 
-# gpui-serial
+# txrx
 
-[![Release](https://github.com/orgaworl/gpui-serial/actions/workflows/release.yml/badge.svg)](https://github.com/orgaworl/gpui-serial/actions/workflows/release.yml)
+[![Release](https://github.com/orgaworl/txrx/actions/workflows/release.yml/badge.svg)](https://github.com/orgaworl/txrx/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational)](#installation)
 
 Cross-platform, GPU-accelerated serial port debugging workbench built with Rust and [GPUI](https://gpui.rs).
 
-<img src="assets/preview.svg" alt="gpui-serial preview" width="960">
+<img src="assets/preview.svg" alt="txrx preview" width="960">
 
 </div>
 
 ## Installation
 
-Download prebuilt binaries from [GitHub Releases](https://github.com/orgaworl/gpui-serial/releases), or install from source (`Rust 1.88+`):
+Download prebuilt binaries from [GitHub Releases](https://github.com/orgaworl/txrx/releases), or install from source (`Rust 1.88+`):
 
 ```sh
 # Install via Cargo
-cargo install --git https://github.com/orgaworl/gpui-serial.git
+cargo install --git https://github.com/orgaworl/txrx.git
 
 # Or build from source
-git clone --depth 1 https://github.com/orgaworl/gpui-serial.git
-cd gpui-serial && cargo build --release
+git clone --depth 1 https://github.com/orgaworl/txrx.git
+cd txrx && cargo build --release
 ```
 
 ### Build Dependencies
@@ -46,9 +46,9 @@ sudo usermod -aG uucp "$USER"     # Arch Linux
 
 | OS | Path |
 | :--- | :--- |
-| **macOS** | `~/Library/Application Support/gpui-serial/config.json` |
-| **Linux** | `${XDG_CONFIG_HOME:-~/.config}/gpui-serial/config.json` |
-| **Windows** | `%APPDATA%\gpui-serial\config.json` |
+| **macOS** | `~/Library/Application Support/txrx/config.json` |
+| **Linux** | `${XDG_CONFIG_HOME:-~/.config}/txrx/config.json` |
+| **Windows** | `%APPDATA%\txrx\config.json` |
 
 ## License
 

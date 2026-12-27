@@ -1,4 +1,4 @@
-//! Core library modules for `gpui-serial`.
+//! Core library modules for `txrx`.
 
 pub mod app;
 pub mod config;

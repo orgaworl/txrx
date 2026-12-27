@@ -400,7 +400,7 @@ impl SerialWorkspace {
                                         .text_base()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
-                                        .child("GPUI Serial"),
+                                        .child("txrx"),
                                 )
                                 .child(
                                     div()

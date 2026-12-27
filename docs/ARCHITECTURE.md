@@ -1,6 +1,6 @@
 # Architecture Overview
 
-`gpui-serial` separates pure protocol/encoding/framing engines from the single-handle hardware I/O worker and the compact `gpui-component` desktop presentation layer.
+`txrx` separates pure protocol/encoding/framing engines from the single-handle hardware I/O worker and the compact `gpui-component` desktop presentation layer.
 
 ## Module Layout
 
@@ -8,7 +8,7 @@
 - `src/terminal.rs` — `TerminalScreen` interactive VT100/ANSI-lite emulator handling `\r` carriage-return overwrite, `\n`, `\x08` backspace, SGR/CSI sequences (`ESC[2J`, `ESC[K`), split multi-byte boundary reassembly, per-line 1-to-1 raw bytes for TTY|HEX split view, per-char/per-byte `ByteOrigin` (`Rx`/`Tx`) tracking, and case-insensitive keyword search.
 - `src/framing.rs` — `FrameAccumulator` packet segmenter (`NewlineWithIdle`, `PacketTimeout`, `Immediate`) and `LogBuffer` ring buffer capped at `10,000` frames / `16 MiB`.
 - `src/i18n.rs` — Zero-allocation bilingual (`中文` / `EN`) runtime UI dictionary synced with `gpui_component::set_locale`.
-- `src/config.rs` — Typed UART parameters, `WorkMode` (`Terminal` default / `Direct` framed), `ThemeMode` (`Light` default / `Dark`), `DarkThemePreset` (`Nord` / `OneDark`), `KeybindingsConfig`, `colorize_rx_tx`, `QuickCommand` presets, and atomic JSON persistence.
+- `src/config.rs` — Typed UART parameters, `WorkMode` (`Terminal` default / `Direct` framed), `ThemeMode` (`System` / `Light` / `Dark`), `ThemePalette` (`Default` / `Nord` / `OneDark`), `KeybindingsConfig`, `colorize_rx_tx`, `QuickCommand` presets, and atomic JSON persistence (`txrx/config.json` with legacy `gpui-serial` fallback).
 - `src/serial.rs` — Cross-platform port discovery, natural OS port sorting, `SerialEndpoint` trait, `VirtualLoopbackEndpoint` interactive shell/echo simulator, macOS PTY `IOSSIOSPEED` fallback, and `SerialSession` single-handle worker thread.
 - `src/theme.rs` & `src/ui_widgets.rs` — Daylight Steel Blue, Nord Dark, and One Dark `gpui_component::Theme` synchronization, calm secondary toggle variants (`soft_toggle_variant`), `SerialPalette` semantic RX/TX tokens, hardware modem-line `signal_pill` indicators, and constant-height line wrapping (`DisplayRow`).
 - `src/app/` & `src/main.rs` — Modular three-column `SerialWorkspace` split cleanly by responsibility:
