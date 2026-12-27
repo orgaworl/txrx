@@ -7,11 +7,11 @@
 //! - Right Column: Predefined Quick-Send Presets supporting per-item Manual Send or Periodic Auto-Send.
 
 use crate::config::{
-    BAUD_RATE_PRESETS, DataBitsSetting, FlowControlSetting, ParitySetting, QuickCommand,
-    StopBitsSetting, WorkMode, WorkspaceConfig,
+    BAUD_RATE_PRESETS, DarkThemePreset, DataBitsSetting, FlowControlSetting, ParitySetting,
+    QuickCommand, StopBitsSetting, ThemeMode, WorkMode, WorkspaceConfig,
 };
 use crate::framing::{EntryKind, FrameAccumulator, FramingMode, LogBuffer, LogEntry};
-use crate::i18n::I18n;
+use crate::i18n::{I18n, UiLang};
 use crate::protocol::{
     CharEncoding, ChecksumAlgo, DisplayMode, LineEnding, TxMode, build_tx_payload_encoded,
     encode_text_with_encoding, format_hex_upper, format_rate, format_text_encoded,
@@ -24,23 +24,21 @@ use crate::terminal::TerminalScreen;
 use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
 use crate::ui_widgets::{DisplayRow, build_display_rows_encoded, signal_pill};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Corner, Element, ElementId, ElementInputHandler, Empty,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId,
-    InspectorElementId, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, LayoutId,
-    MouseButton, ParentElement, PathPromptOptions, Pixels, Point, Render, ScrollStrategy,
+    App, Bounds, ClipboardItem, Context, Corner, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
+    InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, LayoutId, MouseButton,
+    ParentElement, PathPromptOptions, Pixels, Point, Render, ScrollStrategy,
     StatefulInteractiveElement, Style, Styled, Subscription, Task, UTF16Selection,
     UniformListScrollHandle, Window, actions, div, prelude::*, px, size, uniform_list,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::popover::Popover;
 use gpui_component::progress::Progress;
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
-use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{
-    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -503,8 +501,14 @@ impl SerialWorkspace {
         cx: &mut Context<Self>,
     ) -> Self {
         config.sanitize();
-        // Enforce Daylight-first (or saved) theme & UI locale on gpui-component immediately.
-        sync_component_theme_and_locale(config.theme, config.lang, Some(window), cx);
+        // Enforce Daylight-first (or saved Nord / One Dark) theme & UI locale on gpui-component.
+        sync_component_theme_and_locale(
+            config.theme,
+            config.dark_preset,
+            config.lang,
+            Some(window),
+            cx,
+        );
 
         let t = I18n::new(config.lang);
         let ports = discover_ports();
@@ -896,15 +900,54 @@ impl SerialWorkspace {
     }
 
     pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.config.theme = self.config.theme.toggle();
-        sync_component_theme_and_locale(self.config.theme, self.config.lang, Some(window), cx);
+        self.set_theme_mode(self.config.theme.toggle(), window, cx);
+    }
+
+    pub fn set_theme_mode(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.theme = mode;
+        sync_component_theme_and_locale(
+            self.config.theme,
+            self.config.dark_preset,
+            self.config.lang,
+            Some(window),
+            cx,
+        );
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub fn set_dark_preset(
+        &mut self,
+        preset: DarkThemePreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.config.dark_preset = preset;
+        self.config.theme = ThemeMode::Dark;
+        sync_component_theme_and_locale(
+            self.config.theme,
+            self.config.dark_preset,
+            self.config.lang,
+            Some(window),
+            cx,
+        );
         self.persist_config();
         cx.notify();
     }
 
     pub fn toggle_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.config.lang = self.config.lang.toggle();
-        sync_component_theme_and_locale(self.config.theme, self.config.lang, Some(window), cx);
+        self.set_language(self.config.lang.toggle(), window, cx);
+    }
+
+    pub fn set_language(&mut self, lang: UiLang, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.lang = lang;
+        sync_component_theme_and_locale(
+            self.config.theme,
+            self.config.dark_preset,
+            self.config.lang,
+            Some(window),
+            cx,
+        );
         let t = self.i18n();
         let tx_ph = Self::tx_placeholder_for(self.config.tx_mode, t);
         self.port_input.update(cx, |i, cx| {
@@ -1558,7 +1601,7 @@ impl SerialWorkspace {
     }
 
     /// Saves the current bottom manual composer value (and mode/EOL/CRC/interval) into the right-hand presets column.
-    pub fn add_composer_to_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn add_composer_to_presets(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.tx_input.read(cx).value().to_string();
         if raw.trim().is_empty() {
             self.set_status("Enter payload before adding to presets.", true);
@@ -1584,9 +1627,8 @@ impl SerialWorkspace {
         };
 
         self.config.quick_commands.push(new_cmd);
-        let new_idx = self.config.quick_commands.len() - 1;
         self.persist_config();
-        self.load_editor_fields_for(new_idx, window, cx);
+        self.editing_quick_idx = None;
         self.set_status(format!("Added preset '{default_name}'"), false);
         cx.notify();
     }
@@ -2071,7 +2113,7 @@ impl SerialWorkspace {
 
     /// Column 1 (Left, `216px`): Serial Configuration, Encoding, Modem Pins, and Terminal/View Options.
     fn render_left_config_column(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let t = self.i18n();
         let busy = self.connection.is_busy();
         let is_open = self.connection.is_open();
@@ -2159,6 +2201,7 @@ impl SerialWorkspace {
                                         this.refresh_ports(window, cx);
                                     })),
                             )
+                            .child(self.render_settings_popover(cx))
                             .child(
                                 Button::new("btn-theme")
                                     .debug_selector(|| "btn-theme".to_string())
@@ -2337,13 +2380,14 @@ impl SerialWorkspace {
                                 ButtonGroup::new("grp-data-bits")
                                     .xsmall()
                                     .compact()
-                                    .outline()
                                     .disabled(busy)
                                     .children(DataBitsSetting::ALL.into_iter().enumerate().map(
                                         |(ix, db)| {
+                                            let active = ser.data_bits == db;
                                             Button::new(("db", ix))
                                                 .label(db.label())
-                                                .selected(ser.data_bits == db)
+                                                .when(active, |b| b.primary())
+                                                .when(!active, |b| b.outline())
                                         },
                                     ))
                                     .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
@@ -2367,14 +2411,15 @@ impl SerialWorkspace {
                                 ButtonGroup::new("grp-parity")
                                     .xsmall()
                                     .compact()
-                                    .outline()
                                     .disabled(busy)
                                     .children(ParitySetting::ALL.into_iter().enumerate().map(
                                         |(ix, par)| {
+                                            let active = ser.parity == par;
                                             Button::new(("par", ix))
                                                 .debug_selector(move || format!("par-opt-{ix}"))
                                                 .label(par.label())
-                                                .selected(ser.parity == par)
+                                                .when(active, |b| b.primary())
+                                                .when(!active, |b| b.outline())
                                         },
                                     ))
                                     .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
@@ -2398,13 +2443,14 @@ impl SerialWorkspace {
                                 ButtonGroup::new("grp-stop-bits")
                                     .xsmall()
                                     .compact()
-                                    .outline()
                                     .disabled(busy)
                                     .children(StopBitsSetting::ALL.into_iter().enumerate().map(
                                         |(ix, sb)| {
+                                            let active = ser.stop_bits == sb;
                                             Button::new(("sb", ix))
                                                 .label(sb.label())
-                                                .selected(ser.stop_bits == sb)
+                                                .when(active, |b| b.primary())
+                                                .when(!active, |b| b.outline())
                                         },
                                     ))
                                     .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
@@ -2428,7 +2474,6 @@ impl SerialWorkspace {
                                 ButtonGroup::new("grp-flow")
                                     .xsmall()
                                     .compact()
-                                    .outline()
                                     .disabled(busy)
                                     .children(FlowControlSetting::ALL.into_iter().enumerate().map(
                                         |(ix, fl)| {
@@ -2437,9 +2482,11 @@ impl SerialWorkspace {
                                                 FlowControlSetting::Software => "XON",
                                                 FlowControlSetting::Hardware => "RTS",
                                             };
+                                            let active = ser.flow_control == fl;
                                             Button::new(("fl", ix))
                                                 .label(short)
-                                                .selected(ser.flow_control == fl)
+                                                .when(active, |b| b.primary())
+                                                .when(!active, |b| b.outline())
                                         },
                                     ))
                                     .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
@@ -2585,82 +2632,103 @@ impl SerialWorkspace {
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child(t.view_section_title()),
                             )
-                            // Mode Switch: [ 终端模式 | 分帧日志 ]
+                            // Mode Switch: [ 终端模式 | 分帧日志 ] (high-contrast active primary fill)
                             .child(
-                                TabBar::new("work-mode-tabs")
-                                    .segmented()
+                                ButtonGroup::new("work-mode-tabs")
                                     .xsmall()
-                                    .last_empty_space(Empty)
-                                    .selected_index(if is_terminal { 0 } else { 1 })
-                                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                        let mode = if *ix == 0 {
-                                            WorkMode::Terminal
-                                        } else {
-                                            WorkMode::Direct
-                                        };
-                                        this.set_work_mode(mode, window, cx);
-                                    }))
+                                    .compact()
                                     .child(
-                                        Tab::new()
+                                        Button::new("mode-term-btn")
+                                            .debug_selector(|| "mode-terminal".to_string())
                                             .label(t.mode_terminal())
-                                            .debug_selector(|| "mode-terminal".to_string()),
+                                            .when(is_terminal, |b| b.primary())
+                                            .when(!is_terminal, |b| b.outline()),
                                     )
                                     .child(
-                                        Tab::new()
+                                        Button::new("mode-dir-btn")
+                                            .debug_selector(|| "mode-direct".to_string())
                                             .label(t.mode_direct())
-                                            .debug_selector(|| "mode-direct".to_string()),
-                                    ),
+                                            .when(!is_terminal, |b| b.primary())
+                                            .when(is_terminal, |b| b.outline()),
+                                    )
+                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
+                                        if let Some(&ix) = ixs.first() {
+                                            let mode = if ix == 0 {
+                                                WorkMode::Terminal
+                                            } else {
+                                                WorkMode::Direct
+                                            };
+                                            this.set_work_mode(mode, window, cx);
+                                        }
+                                    })),
                             )
                             // Display Format: [TTY | HEX] or [文本 | HEX | 混合]
                             .child(if is_terminal {
-                                let tty_ix = if self.config.display_mode == DisplayMode::Hex {
-                                    1
-                                } else {
-                                    0
-                                };
-                                TabBar::new("tty-view-tabs")
-                                    .segmented()
+                                let is_hex = self.config.display_mode == DisplayMode::Hex;
+                                ButtonGroup::new("tty-view-tabs")
                                     .xsmall()
-                                    .last_empty_space(Empty)
-                                    .selected_index(tty_ix)
-                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                        this.config.display_mode = if *ix == 1 {
-                                            DisplayMode::Hex
-                                        } else {
-                                            DisplayMode::Ascii
-                                        };
-                                        this.display_dirty = true;
-                                        this.rebuild_display_rows_if_needed();
-                                        this.persist_config();
-                                        cx.notify();
+                                    .compact()
+                                    .child(
+                                        Button::new("tty-ascii-btn")
+                                            .label("TTY")
+                                            .when(!is_hex, |b| b.primary())
+                                            .when(is_hex, |b| b.outline()),
+                                    )
+                                    .child(
+                                        Button::new("tty-hex-btn")
+                                            .label("HEX")
+                                            .when(is_hex, |b| b.primary())
+                                            .when(!is_hex, |b| b.outline()),
+                                    )
+                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
+                                        if let Some(&ix) = ixs.first() {
+                                            this.config.display_mode = if ix == 1 {
+                                                DisplayMode::Hex
+                                            } else {
+                                                DisplayMode::Ascii
+                                            };
+                                            this.display_dirty = true;
+                                            this.rebuild_display_rows_if_needed();
+                                            this.persist_config();
+                                            cx.notify();
+                                        }
                                     }))
-                                    .child(Tab::new().label("TTY"))
-                                    .child(Tab::new().label("HEX"))
                             } else {
-                                let disp_ix = match self.config.display_mode {
-                                    DisplayMode::Ascii => 0,
-                                    DisplayMode::Hex => 1,
-                                    DisplayMode::Mixed => 2,
-                                };
-                                TabBar::new("direct-view-tabs")
-                                    .segmented()
+                                let disp = self.config.display_mode;
+                                ButtonGroup::new("direct-view-tabs")
                                     .xsmall()
-                                    .last_empty_space(Empty)
-                                    .selected_index(disp_ix)
-                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                        this.config.display_mode = match *ix {
-                                            1 => DisplayMode::Hex,
-                                            2 => DisplayMode::Mixed,
-                                            _ => DisplayMode::Ascii,
-                                        };
-                                        this.display_dirty = true;
-                                        this.rebuild_display_rows_if_needed();
-                                        this.persist_config();
-                                        cx.notify();
+                                    .compact()
+                                    .child(
+                                        Button::new("dv-txt")
+                                            .label(t.view_text())
+                                            .when(disp == DisplayMode::Ascii, |b| b.primary())
+                                            .when(disp != DisplayMode::Ascii, |b| b.outline()),
+                                    )
+                                    .child(
+                                        Button::new("dv-hex")
+                                            .label("HEX")
+                                            .when(disp == DisplayMode::Hex, |b| b.primary())
+                                            .when(disp != DisplayMode::Hex, |b| b.outline()),
+                                    )
+                                    .child(
+                                        Button::new("dv-mix")
+                                            .label(t.view_mix())
+                                            .when(disp == DisplayMode::Mixed, |b| b.primary())
+                                            .when(disp != DisplayMode::Mixed, |b| b.outline()),
+                                    )
+                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
+                                        if let Some(&ix) = ixs.first() {
+                                            this.config.display_mode = match ix {
+                                                1 => DisplayMode::Hex,
+                                                2 => DisplayMode::Mixed,
+                                                _ => DisplayMode::Ascii,
+                                            };
+                                            this.display_dirty = true;
+                                            this.rebuild_display_rows_if_needed();
+                                            this.persist_config();
+                                            cx.notify();
+                                        }
                                     }))
-                                    .child(Tab::new().label(t.view_text()))
-                                    .child(Tab::new().label("HEX"))
-                                    .child(Tab::new().label(t.view_mix()))
                             })
                             // Framing selector when in Framed / HEX mode
                             .when(
@@ -2730,8 +2798,8 @@ impl SerialWorkspace {
                                         Button::new("tog-echo")
                                             .xsmall()
                                             .compact()
-                                            .outline()
-                                            .selected(self.config.terminal_local_echo)
+                                            .when(self.config.terminal_local_echo, |b| b.primary())
+                                            .when(!self.config.terminal_local_echo, |b| b.outline())
                                             .label(t.local_echo())
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.config.terminal_local_echo =
@@ -2744,8 +2812,8 @@ impl SerialWorkspace {
                                         Button::new("tog-follow")
                                             .xsmall()
                                             .compact()
-                                            .outline()
-                                            .selected(self.config.auto_scroll)
+                                            .when(self.config.auto_scroll, |b| b.primary())
+                                            .when(!self.config.auto_scroll, |b| b.outline())
                                             .label(t.follow())
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.config.auto_scroll = !this.config.auto_scroll;
@@ -2761,8 +2829,12 @@ impl SerialWorkspace {
                                                 Button::new("tog-time")
                                                     .xsmall()
                                                     .compact()
-                                                    .outline()
-                                                    .selected(self.config.show_timestamps)
+                                                    .when(self.config.show_timestamps, |b| {
+                                                        b.primary()
+                                                    })
+                                                    .when(!self.config.show_timestamps, |b| {
+                                                        b.outline()
+                                                    })
                                                     .label(t.time())
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.config.show_timestamps =
@@ -2775,8 +2847,8 @@ impl SerialWorkspace {
                                                 Button::new("tog-wrap")
                                                     .xsmall()
                                                     .compact()
-                                                    .outline()
-                                                    .selected(self.config.word_wrap)
+                                                    .when(self.config.word_wrap, |b| b.primary())
+                                                    .when(!self.config.word_wrap, |b| b.outline())
                                                     .label(t.wrap())
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.config.word_wrap =
@@ -2794,13 +2866,244 @@ impl SerialWorkspace {
             )
     }
 
+    /// Settings Popover in Left Column Header: Appearance (Light / Dark), Dark Palette (Nord / One Dark), Language.
+    fn render_settings_popover(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ws = cx.entity().downgrade();
+
+        div().relative().child(
+            Popover::new("settings-popover")
+                .size_auto()
+                .anchor(Corner::TopLeft)
+                .on_open_change(cx.listener(|_, _, window, cx| {
+                    window.refresh();
+                    cx.notify();
+                }))
+                .trigger(
+                    Button::new("btn-settings")
+                        .debug_selector(|| "btn-settings".to_string())
+                        .xsmall()
+                        .compact()
+                        .ghost()
+                        .icon(IconName::Settings2),
+                )
+                .content(move |_, _, pop_cx| {
+                    let Some(ws_ent) = ws.upgrade() else {
+                        return div().into_any_element();
+                    };
+                    let ws_read = ws_ent.read(pop_cx);
+                    let theme_mode = ws_read.config.theme;
+                    let dark_preset = ws_read.config.dark_preset;
+                    let lang = ws_read.config.lang;
+                    let local_echo = ws_read.config.terminal_local_echo;
+                    let t = ws_read.i18n();
+                    let pop_handle = pop_cx.entity().downgrade();
+
+                    v_flex()
+                        .debug_selector(|| "settings-overlay".to_string())
+                        .w(px(236.))
+                        .gap_2p5()
+                        .text_xs()
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(pop_cx.theme().foreground)
+                                .child(t.settings_title()),
+                        )
+                        // Theme Mode: [Light | Dark]
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(pop_cx.theme().muted_foreground)
+                                        .child(t.theme_mode_label()),
+                                )
+                                .child(
+                                    ButtonGroup::new("set-theme-mode")
+                                        .xsmall()
+                                        .compact()
+                                        .child(
+                                            Button::new("set-light")
+                                                .debug_selector(|| "btn-set-light".to_string())
+                                                .label(t.theme_light())
+                                                .when(theme_mode == ThemeMode::Light, |b| {
+                                                    b.primary()
+                                                })
+                                                .when(theme_mode != ThemeMode::Light, |b| {
+                                                    b.outline()
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("set-dark")
+                                                .debug_selector(|| "btn-set-dark".to_string())
+                                                .label(t.theme_dark())
+                                                .when(theme_mode == ThemeMode::Dark, |b| {
+                                                    b.primary()
+                                                })
+                                                .when(theme_mode != ThemeMode::Dark, |b| {
+                                                    b.outline()
+                                                }),
+                                        )
+                                        .on_click({
+                                            let ws = ws.clone();
+                                            let pop = pop_handle.clone();
+                                            move |ixs: &Vec<usize>, window, app| {
+                                                if let Some(&ix) = ixs.first() {
+                                                    let mode = if ix == 1 {
+                                                        ThemeMode::Dark
+                                                    } else {
+                                                        ThemeMode::Light
+                                                    };
+                                                    let _ = ws.update(app, |this, cx| {
+                                                        this.set_theme_mode(mode, window, cx);
+                                                    });
+                                                    let _ = pop.update(app, |_, cx| cx.notify());
+                                                }
+                                            }
+                                        }),
+                                ),
+                        )
+                        // Dark Palette: [Nord | One Dark]
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(pop_cx.theme().muted_foreground)
+                                        .child(t.dark_palette_label()),
+                                )
+                                .child(
+                                    ButtonGroup::new("set-dark-palette")
+                                        .xsmall()
+                                        .compact()
+                                        .child(
+                                            Button::new("set-nord")
+                                                .debug_selector(|| "btn-dark-nord".to_string())
+                                                .label(DarkThemePreset::Nord.label())
+                                                .when(dark_preset == DarkThemePreset::Nord, |b| {
+                                                    b.primary()
+                                                })
+                                                .when(dark_preset != DarkThemePreset::Nord, |b| {
+                                                    b.outline()
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("set-onedark")
+                                                .debug_selector(|| "btn-dark-onedark".to_string())
+                                                .label(DarkThemePreset::OneDark.label())
+                                                .when(
+                                                    dark_preset == DarkThemePreset::OneDark,
+                                                    |b| b.primary(),
+                                                )
+                                                .when(
+                                                    dark_preset != DarkThemePreset::OneDark,
+                                                    |b| b.outline(),
+                                                ),
+                                        )
+                                        .on_click({
+                                            let ws = ws.clone();
+                                            let pop = pop_handle.clone();
+                                            move |ixs: &Vec<usize>, window, app| {
+                                                if let Some(&ix) = ixs.first() {
+                                                    let preset = if ix == 1 {
+                                                        DarkThemePreset::OneDark
+                                                    } else {
+                                                        DarkThemePreset::Nord
+                                                    };
+                                                    let _ = ws.update(app, |this, cx| {
+                                                        this.set_dark_preset(preset, window, cx);
+                                                    });
+                                                    let _ = pop.update(app, |_, cx| cx.notify());
+                                                }
+                                            }
+                                        }),
+                                ),
+                        )
+                        // Language: [中文 | EN]
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(pop_cx.theme().muted_foreground)
+                                        .child(t.language_label()),
+                                )
+                                .child(
+                                    ButtonGroup::new("set-lang-grp")
+                                        .xsmall()
+                                        .compact()
+                                        .child(
+                                            Button::new("set-zh")
+                                                .label("中文")
+                                                .when(lang == UiLang::Zh, |b| b.primary())
+                                                .when(lang != UiLang::Zh, |b| b.outline()),
+                                        )
+                                        .child(
+                                            Button::new("set-en")
+                                                .label("EN")
+                                                .when(lang == UiLang::En, |b| b.primary())
+                                                .when(lang != UiLang::En, |b| b.outline()),
+                                        )
+                                        .on_click({
+                                            let ws = ws.clone();
+                                            let pop = pop_handle.clone();
+                                            move |ixs: &Vec<usize>, window, app| {
+                                                if let Some(&ix) = ixs.first() {
+                                                    let next = if ix == 1 {
+                                                        UiLang::En
+                                                    } else {
+                                                        UiLang::Zh
+                                                    };
+                                                    let _ = ws.update(app, |this, cx| {
+                                                        this.set_language(next, window, cx);
+                                                    });
+                                                    let _ = pop.update(app, |_, cx| cx.notify());
+                                                }
+                                            }
+                                        }),
+                                ),
+                        )
+                        // Local Echo Switch
+                        .child(
+                            div()
+                                .pt_1p5()
+                                .border_t_1()
+                                .border_color(pop_cx.theme().border)
+                                .child(
+                                    Switch::new("sw-set-echo")
+                                        .small()
+                                        .checked(local_echo)
+                                        .label(t.local_echo())
+                                        .on_click({
+                                            let ws = ws.clone();
+                                            let pop = pop_handle.clone();
+                                            move |checked: &bool, _, app| {
+                                                let val = *checked;
+                                                let _ = ws.update(app, |this, cx| {
+                                                    this.config.terminal_local_echo = val;
+                                                    this.persist_config();
+                                                    cx.notify();
+                                                });
+                                                let _ = pop.update(app, |_, cx| cx.notify());
+                                            }
+                                        }),
+                                ),
+                        )
+                        .into_any_element()
+                }),
+        )
+    }
+
     /// Column 2 (Center, `flex-1`): Terminal Serial Data Display on Top + Manual Input & Send Panel on Bottom.
     fn render_center_column(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let t = self.i18n();
         let ws = cx.entity().downgrade();
         let is_terminal = self.config.work_mode == WorkMode::Terminal;
@@ -2921,10 +3224,12 @@ impl SerialWorkspace {
                             })
                             .child(
                                 Button::new("btn-copy-all")
+                                    .debug_selector(|| "btn-copy-all".to_string())
                                     .xsmall()
                                     .compact()
-                                    .ghost()
+                                    .outline()
                                     .icon(IconName::Copy)
+                                    .label(t.copy())
                                     .on_click(cx.listener(|this, _, _, cx| this.copy_all_logs(cx))),
                             )
                             .child(
@@ -3016,7 +3321,7 @@ impl SerialWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let t = self.i18n();
         let term_focused = self.terminal_capture.focus_handle(cx).is_focused(window);
         let show_cursor = term_focused;
@@ -3169,7 +3474,7 @@ impl SerialWorkspace {
 
     fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.rebuild_display_rows_if_needed();
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let t = self.i18n();
         let row_count = self.display_rows.len();
 
@@ -3316,7 +3621,7 @@ impl SerialWorkspace {
             .find(|e| e.id == selected_id)?
             .clone();
 
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let hex_str = if entry.bytes.is_empty() {
             entry.note.clone().unwrap_or_default()
         } else {
@@ -3414,13 +3719,10 @@ impl SerialWorkspace {
 
     /// Center Bottom Area: Manual Input & Send Panel + One-Click / Shortcut Add-to-Presets.
     fn render_manual_send_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let t = self.i18n();
         let ws = cx.entity().downgrade();
-        let tx_mode_ix = match self.config.tx_mode {
-            TxMode::Ascii => 0,
-            TxMode::Hex => 1,
-        };
+        let is_hex_tx = self.config.tx_mode == TxMode::Hex;
         let current_eol = self.config.line_ending;
         let current_crc = self.config.checksum;
         let unescape = self.config.unescape_ascii;
@@ -3457,28 +3759,41 @@ impl SerialWorkspace {
                             .gap_1()
                             .items_center()
                             .child(
-                                TabBar::new("tx-mode-tabs")
-                                    .segmented()
+                                ButtonGroup::new("tx-mode-tabs")
                                     .xsmall()
-                                    .last_empty_space(Empty)
-                                    .selected_index(tx_mode_ix)
-                                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                        let mode = if *ix == 1 {
-                                            TxMode::Hex
-                                        } else {
-                                            TxMode::Ascii
-                                        };
-                                        this.config.tx_mode = mode;
-                                        let ph = Self::tx_placeholder_for(mode, this.i18n());
-                                        this.tx_input
-                                            .update(cx, |i, cx| i.set_placeholder(ph, window, cx));
-                                        let raw = this.tx_input.read(cx).value().to_string();
-                                        this.sync_tx_validation_state(&raw);
-                                        this.persist_config();
-                                        cx.notify();
-                                    }))
-                                    .child(Tab::new().label(t.view_text()))
-                                    .child(Tab::new().label("HEX")),
+                                    .compact()
+                                    .child(
+                                        Button::new("tx-mode-ascii")
+                                            .debug_selector(|| "tx-mode-ascii".to_string())
+                                            .label(t.view_text())
+                                            .when(!is_hex_tx, |b| b.primary())
+                                            .when(is_hex_tx, |b| b.outline()),
+                                    )
+                                    .child(
+                                        Button::new("tx-mode-hex")
+                                            .debug_selector(|| "tx-mode-hex".to_string())
+                                            .label("HEX")
+                                            .when(is_hex_tx, |b| b.primary())
+                                            .when(!is_hex_tx, |b| b.outline()),
+                                    )
+                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
+                                        if let Some(&ix) = ixs.first() {
+                                            let mode = if ix == 1 {
+                                                TxMode::Hex
+                                            } else {
+                                                TxMode::Ascii
+                                            };
+                                            this.config.tx_mode = mode;
+                                            let ph = Self::tx_placeholder_for(mode, this.i18n());
+                                            this.tx_input.update(cx, |i, cx| {
+                                                i.set_placeholder(ph, window, cx)
+                                            });
+                                            let raw = this.tx_input.read(cx).value().to_string();
+                                            this.sync_tx_validation_state(&raw);
+                                            this.persist_config();
+                                            cx.notify();
+                                        }
+                                    })),
                             )
                             .child(
                                 div().relative().child(
@@ -3529,8 +3844,8 @@ impl SerialWorkspace {
                                         .debug_selector(|| "btn-crc-menu".to_string())
                                         .xsmall()
                                         .compact()
-                                        .outline()
-                                        .selected(current_crc != ChecksumAlgo::None)
+                                        .when(current_crc != ChecksumAlgo::None, |b| b.primary())
+                                        .when(current_crc == ChecksumAlgo::None, |b| b.outline())
                                         .label(crc_badge)
                                         .dropdown_menu_with_anchor(Corner::BottomLeft, {
                                             let ws = ws.clone();
@@ -3712,6 +4027,19 @@ impl SerialWorkspace {
                                 Input::new(&self.tx_input)
                                     .small()
                                     .cleanable(true)
+                                    .when(is_hex_tx, |el| {
+                                        el.prefix(
+                                            div()
+                                                .px_1()
+                                                .rounded(px(3.))
+                                                .bg(p.primary.opacity(0.14))
+                                                .font_family(platform_mono_font())
+                                                .text_size(px(10.))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(p.primary)
+                                                .child("HEX"),
+                                        )
+                                    })
                                     .when(self.tx_invalid, |el| el.border_color(p.danger)),
                             ),
                     )
@@ -3743,7 +4071,7 @@ impl SerialWorkspace {
 
     /// Column 3 (Right, `254px`): Predefined Quick-Send Presets with Manual Send or Periodic Auto-Send.
     fn render_right_presets_column(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let t = self.i18n();
         let editing_idx = self.editing_quick_idx;
         let count = self.config.quick_commands.len();
@@ -3770,6 +4098,131 @@ impl SerialWorkspace {
             let is_editing = editing_idx == Some(idx);
             let is_running = self.is_preset_timer_running(idx);
 
+            if is_editing {
+                // Render the inline editor directly IN PLACE inside this preset card!
+                let editor_card = v_flex()
+                    .id(("preset-editor-card", idx))
+                    .debug_selector(|| "preset-inline-editor".to_string())
+                    .p_2()
+                    .gap_1p5()
+                    .rounded(px(5.))
+                    .bg(p.bg_app)
+                    .border_1()
+                    .border_color(p.primary)
+                    .text_xs()
+                    .child(Input::new(&self.quick_name_input).xsmall())
+                    .child(Input::new(&self.quick_payload_input).xsmall())
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Button::new(("qe-mode", idx))
+                                            .xsmall()
+                                            .compact()
+                                            .when(cmd.mode == TxMode::Hex, |b| b.primary())
+                                            .when(cmd.mode != TxMode::Hex, |b| b.outline())
+                                            .label(cmd.mode.label())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(slot) =
+                                                    this.config.quick_commands.get_mut(idx)
+                                                {
+                                                    slot.mode = match slot.mode {
+                                                        TxMode::Ascii => TxMode::Hex,
+                                                        TxMode::Hex => TxMode::Ascii,
+                                                    };
+                                                    this.persist_config();
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("qe-eol", idx))
+                                            .xsmall()
+                                            .compact()
+                                            .outline()
+                                            .label(cmd.line_ending.short_label())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(slot) =
+                                                    this.config.quick_commands.get_mut(idx)
+                                                {
+                                                    slot.line_ending = match slot.line_ending {
+                                                        LineEnding::CrLf => LineEnding::Lf,
+                                                        LineEnding::Lf => LineEnding::Cr,
+                                                        LineEnding::Cr => LineEnding::None,
+                                                        LineEnding::None => LineEnding::CrLf,
+                                                    };
+                                                    this.persist_config();
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("qe-crc", idx))
+                                            .xsmall()
+                                            .compact()
+                                            .outline()
+                                            .label(cmd.checksum.short_label())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(slot) =
+                                                    this.config.quick_commands.get_mut(idx)
+                                                {
+                                                    let all = ChecksumAlgo::ALL;
+                                                    let pos = all
+                                                        .iter()
+                                                        .position(|&a| a == slot.checksum)
+                                                        .unwrap_or(0);
+                                                    slot.checksum = all[(pos + 1) % all.len()];
+                                                    this.persist_config();
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                Button::new(("qe-done", idx))
+                                    .debug_selector(|| "btn-preset-editor-done".to_string())
+                                    .xsmall()
+                                    .compact()
+                                    .primary()
+                                    .icon(IconName::Check)
+                                    .label(t.done())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.editing_quick_idx = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_1()
+                            .child(div().text_color(p.text_secondary).child(t.timer_loop()))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        div().w(px(72.)).child(
+                                            Input::new(&self.quick_interval_input)
+                                                .xsmall()
+                                                .when(self.quick_interval_invalid, |el| {
+                                                    el.border_color(p.danger)
+                                                }),
+                                        ),
+                                    )
+                                    .child(div().text_color(p.text_muted).child("ms")),
+                            ),
+                    );
+                list = list.child(editor_card);
+                continue;
+            }
+
             let fmt_badge = match cmd.mode {
                 TxMode::Hex => {
                     if cmd.checksum == ChecksumAlgo::None {
@@ -3789,18 +4242,13 @@ impl SerialWorkspace {
 
             let card = v_flex()
                 .id(("preset-card", idx))
+                .debug_selector(move || format!("preset-card-{idx}"))
                 .p_2()
                 .gap_1p5()
-                .rounded(px(4.))
+                .rounded(px(5.))
                 .bg(p.bg_app)
                 .border_1()
-                .border_color(if is_running {
-                    p.success
-                } else if is_editing {
-                    p.tx
-                } else {
-                    p.border
-                })
+                .border_color(if is_running { p.success } else { p.border })
                 // Line 1: Preset Name + Format Tag + Edit & Delete buttons
                 .child(
                     h_flex()
@@ -3837,10 +4285,10 @@ impl SerialWorkspace {
                                 .gap_0p5()
                                 .child(
                                     Button::new(("preset-edit", idx))
+                                        .debug_selector(move || format!("preset-edit-{idx}"))
                                         .xsmall()
                                         .compact()
                                         .ghost()
-                                        .selected(is_editing)
                                         .icon(IconName::Settings)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.toggle_quick_editor(idx, window, cx);
@@ -3875,7 +4323,7 @@ impl SerialWorkspace {
                             cmd.payload.clone()
                         }),
                 )
-                // Line 3: [手动 | 定时] Mode Selector + Action Button (Send vs Interval + Start/Stop)
+                // Line 3: [手动 | 定时] Mode Selector (blue active fill) + Action Button
                 .child(
                     h_flex()
                         .justify_between()
@@ -3885,18 +4333,19 @@ impl SerialWorkspace {
                             ButtonGroup::new(("preset-mode-grp", idx))
                                 .xsmall()
                                 .compact()
-                                .outline()
                                 .child(
                                     Button::new(("pm-man", idx))
                                         .debug_selector(move || format!("preset-manual-{idx}"))
                                         .label(t.manual_short())
-                                        .selected(!cmd.periodic),
+                                        .when(!cmd.periodic, |b| b.primary())
+                                        .when(cmd.periodic, |b| b.outline()),
                                 )
                                 .child(
                                     Button::new(("pm-per", idx))
                                         .debug_selector(move || format!("preset-periodic-{idx}"))
                                         .label(t.periodic_short())
-                                        .selected(cmd.periodic),
+                                        .when(cmd.periodic, |b| b.primary())
+                                        .when(!cmd.periodic, |b| b.outline()),
                                 )
                                 .on_click(cx.listener(move |this, ixs: &Vec<usize>, _, cx| {
                                     if let Some(&choice) = ixs.first() {
@@ -3960,126 +4409,6 @@ impl SerialWorkspace {
             list = list.child(card);
         }
 
-        let editor = editing_idx.and_then(|idx| {
-            let cmd = self.config.quick_commands.get(idx)?.clone();
-            Some(
-                v_flex()
-                    .p_2()
-                    .gap_1p5()
-                    .bg(p.bg_header)
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_xs()
-                    .child(Input::new(&self.quick_name_input).xsmall())
-                    .child(Input::new(&self.quick_payload_input).xsmall())
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .child(
-                                        Button::new("qe-mode")
-                                            .xsmall()
-                                            .compact()
-                                            .outline()
-                                            .label(cmd.mode.label())
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(slot) =
-                                                    this.config.quick_commands.get_mut(idx)
-                                                {
-                                                    slot.mode = match slot.mode {
-                                                        TxMode::Ascii => TxMode::Hex,
-                                                        TxMode::Hex => TxMode::Ascii,
-                                                    };
-                                                    this.persist_config();
-                                                    cx.notify();
-                                                }
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("qe-eol")
-                                            .xsmall()
-                                            .compact()
-                                            .outline()
-                                            .label(cmd.line_ending.short_label())
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(slot) =
-                                                    this.config.quick_commands.get_mut(idx)
-                                                {
-                                                    slot.line_ending = match slot.line_ending {
-                                                        LineEnding::CrLf => LineEnding::Lf,
-                                                        LineEnding::Lf => LineEnding::Cr,
-                                                        LineEnding::Cr => LineEnding::None,
-                                                        LineEnding::None => LineEnding::CrLf,
-                                                    };
-                                                    this.persist_config();
-                                                    cx.notify();
-                                                }
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("qe-crc")
-                                            .xsmall()
-                                            .compact()
-                                            .outline()
-                                            .label(cmd.checksum.short_label())
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(slot) =
-                                                    this.config.quick_commands.get_mut(idx)
-                                                {
-                                                    let all = ChecksumAlgo::ALL;
-                                                    let pos = all
-                                                        .iter()
-                                                        .position(|&a| a == slot.checksum)
-                                                        .unwrap_or(0);
-                                                    slot.checksum = all[(pos + 1) % all.len()];
-                                                    this.persist_config();
-                                                    cx.notify();
-                                                }
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                Button::new("qe-done")
-                                    .xsmall()
-                                    .compact()
-                                    .primary()
-                                    .icon(IconName::Check)
-                                    .label(t.done())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.editing_quick_idx = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_1()
-                            .child(div().text_color(p.text_secondary).child(t.timer_loop()))
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .items_center()
-                                    .child(
-                                        div().w(px(72.)).child(
-                                            Input::new(&self.quick_interval_input)
-                                                .xsmall()
-                                                .when(self.quick_interval_invalid, |el| {
-                                                    el.border_color(p.danger)
-                                                }),
-                                        ),
-                                    )
-                                    .child(div().text_color(p.text_muted).child("ms")),
-                            ),
-                    ),
-            )
-        });
-
         v_flex()
             .id("col-right-presets")
             .debug_selector(|| "col-right-presets".to_string())
@@ -4128,9 +4457,7 @@ impl SerialWorkspace {
                             })),
                     ),
             )
-            // Optional Inline Editor Card
-            .when_some(editor, |el, ed| el.child(ed))
-            // Scrollable Predefined Preset Cards
+            // Scrollable Predefined Preset Cards (editing expands in place on the edited card!)
             .child(list)
     }
 }
@@ -4144,7 +4471,7 @@ impl Render for SerialWorkspace {
             self.terminal_capture.update(cx, |_, cx| cx.notify());
         }
 
-        let p = SerialPalette::from_cx(cx);
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
         let left_col = self.render_left_config_column(cx);
         let center_col = self.render_center_column(window, cx);
         let right_col = self.render_right_presets_column(cx);

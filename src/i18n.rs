@@ -212,11 +212,25 @@ impl I18n {
         )
     }
     pub fn add_to_presets(self) -> &'static str {
-        if cfg!(target_os = "macos") {
-            self.pick("存入快捷 ⌘B", "Add Preset ⌘B")
-        } else {
-            self.pick("存入快捷 ^B", "Add Preset ^B")
-        }
+        self.pick("加入快捷", "Add Preset")
+    }
+    pub fn settings_title(self) -> &'static str {
+        self.pick("外观与设置", "Settings")
+    }
+    pub fn theme_mode_label(self) -> &'static str {
+        self.pick("主题模式", "Appearance")
+    }
+    pub fn theme_light(self) -> &'static str {
+        self.pick("白天", "Light")
+    }
+    pub fn theme_dark(self) -> &'static str {
+        self.pick("夜间", "Dark")
+    }
+    pub fn dark_palette_label(self) -> &'static str {
+        self.pick("夜间配色", "Dark Palette")
+    }
+    pub fn language_label(self) -> &'static str {
+        self.pick("界面语言", "Language")
     }
     pub fn timer_loop(self) -> &'static str {
         self.pick("定时", "Loop")

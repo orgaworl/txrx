@@ -14,7 +14,7 @@ use gpui_serial::app::{
     AddComposerToPresets, ClearTerminal, ConnectionState, SerialWorkspace, TermEnter,
     ToggleThemeMode, bind_workspace_keys,
 };
-use gpui_serial::config::{ThemeMode, WorkMode, WorkspaceConfig};
+use gpui_serial::config::{DarkThemePreset, ThemeMode, WorkMode, WorkspaceConfig};
 use gpui_serial::framing::{
     DEFAULT_MAX_LOG_ENTRIES, FrameAccumulator, FramingMode, LogBuffer, MAX_TOTAL_BUFFERED_BYTES,
 };
@@ -186,13 +186,17 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         "btn-open-close",
         "btn-encoding-menu",
         "btn-theme",
+        "btn-settings",
         "btn-lang",
         "pin-dtr",
         "pin-rts",
         "mode-terminal",
         "mode-direct",
+        "btn-copy-all",
         "btn-save-menu",
         "btn-clear-log",
+        "tx-mode-ascii",
+        "tx-mode-hex",
         "btn-eol-menu",
         "btn-crc-menu",
         "btn-periodic",
@@ -220,7 +224,64 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     let theme_btn = vcx.debug_bounds("btn-theme").unwrap();
     vcx.simulate_click(theme_btn.center(), Modifiers::none());
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.dark_preset),
+        DarkThemePreset::Nord
+    );
     vcx.update(|_, cx| assert!(cx.theme().is_dark()));
+
+    // 2b. Open Settings popover and switch Dark Palette between Nord and One Dark
+    let settings_btn = vcx.debug_bounds("btn-settings").unwrap();
+    vcx.simulate_click(settings_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("settings-overlay").is_some(),
+        "Settings popover should open when clicking btn-settings"
+    );
+
+    let onedark_btn = vcx.debug_bounds("btn-dark-onedark").unwrap();
+    vcx.simulate_click(onedark_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.dark_preset),
+        DarkThemePreset::OneDark
+    );
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
+    let onedark_bg = vcx.update(|_, cx| cx.theme().background);
+
+    let nord_btn = vcx.debug_bounds("btn-dark-nord").unwrap();
+    vcx.simulate_click(nord_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.dark_preset),
+        DarkThemePreset::Nord
+    );
+    let nord_bg = vcx.update(|_, cx| cx.theme().background);
+    assert_ne!(
+        onedark_bg, nord_bg,
+        "Nord and One Dark palettes must produce distinct background themes"
+    );
+
+    // Close Settings popover via trigger click before resizing
+    vcx.simulate_click(settings_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+
+    // 2c. Verify unambiguous Text/HEX mode switching clears invalid-hex flag on plain text
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.set_tx_text("whoami", window, cx);
+    });
+    vcx.run_until_parked();
+    let hex_btn = vcx.debug_bounds("tx-mode-hex").unwrap();
+    vcx.simulate_click(hex_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.tx_mode), TxMode::Hex);
+    assert!(ws.read_with(&vcx, |w, _| w.tx_invalid));
+
+    let ascii_btn = vcx.debug_bounds("tx-mode-ascii").unwrap();
+    vcx.simulate_click(ascii_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.tx_mode), TxMode::Ascii);
+    assert!(!ws.read_with(&vcx, |w, _| w.tx_invalid));
 
     let even_btn = vcx.debug_bounds("par-opt-2").unwrap();
     vcx.simulate_click(even_btn.center(), Modifiers::none());
@@ -334,6 +395,32 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
         ws.read_with(&vcx, |w, _| w.config.quick_commands[1].interval_ms),
         25
     );
+    // Adding presets must NOT open an editor at the top of the Right Column
+    assert_eq!(ws.read_with(&vcx, |w, _| w.editing_quick_idx), None);
+
+    // 3b. Clicking Edit on preset #1 must open the inline editor IN PLACE below preset #0 (NOT pinned at top!)
+    let p0_bounds = vcx
+        .debug_bounds("preset-card-0")
+        .expect("preset #0 card bounds");
+    let edit_p1 = vcx
+        .debug_bounds("preset-edit-1")
+        .expect("preset #1 edit button");
+    vcx.simulate_click(edit_p1.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let editor_bounds = vcx
+        .debug_bounds("preset-inline-editor")
+        .expect("inline preset editor bounds");
+    assert!(
+        editor_bounds.top() >= p0_bounds.bottom() - px(2.0),
+        "Editing preset #1 must expand in-place below preset #0, not jump to the top: editor={editor_bounds:?}, p0={p0_bounds:?}"
+    );
+    // Close inline editor via Done button so preset #1 returns to normal card mode
+    let done_btn = vcx
+        .debug_bounds("btn-preset-editor-done")
+        .expect("inline preset editor done button");
+    vcx.simulate_click(done_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.editing_quick_idx), None);
 
     // 4. Click Manual Send (`preset-send-0`) on preset #0 ("AT+GMR") in Right Column -> verify Center Terminal receives reply!
     let send_p0 = vcx

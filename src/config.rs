@@ -159,6 +159,25 @@ impl ThemeMode {
     }
 }
 
+/// Dark mode color palette preset selectable in Settings (`Nord` or `One Dark`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DarkThemePreset {
+    #[default]
+    Nord,
+    OneDark,
+}
+
+impl DarkThemePreset {
+    pub const ALL: [Self; 2] = [Self::Nord, Self::OneDark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nord => "Nord",
+            Self::OneDark => "One Dark",
+        }
+    }
+}
+
 /// Primary interaction mode: interactive TTY Terminal (default) vs packet/frame Direct view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum WorkMode {
@@ -332,6 +351,7 @@ pub struct WorkspaceConfig {
     pub file_chunk_size: usize,
     pub file_chunk_delay_ms: u64,
     pub theme: ThemeMode,
+    pub dark_preset: DarkThemePreset,
     pub show_quick_panel: bool,
     pub quick_commands: Vec<QuickCommand>,
     pub tx_history: Vec<String>,
@@ -360,6 +380,7 @@ impl Default for WorkspaceConfig {
             file_chunk_size: 256,
             file_chunk_delay_ms: 5,
             theme: ThemeMode::Light,
+            dark_preset: DarkThemePreset::Nord,
             show_quick_panel: false,
             quick_commands: default_quick_commands(),
             tx_history: Vec::new(),
