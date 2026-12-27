@@ -150,7 +150,7 @@ The selected encoding applies symmetrically to **incoming RX decoding**, **outgo
 
 ### Display Formats, Framing, and Log Export
 
-* **`[ TTY | HEX | TTY+HEX ]` / `[ Text | HEX | Mix ]`** — Switch instantaneously between decoded console text, uppercase hex bytes, or a synchronized **TTY | HEX** side-by-side split pane with a draggable divider, independent horizontal scrolling, and strict 1-to-1 row correspondence. Drag-select any text or HEX bytes and right-click for **Copy / Paste / Select All / Clear**.
+* **`[ TTY ]` + `[ HEX ]` Multi-Select & RX/TX Colorization** — Independently enable `TTY`, `HEX`, or both together for a synchronized **TTY | HEX** side-by-side split pane with a draggable divider, independent horizontal scrolling, strict 1-to-1 row correspondence, and optional **RX / TX color distinction** (emerald RX vs steel-blue TX). Drag-select any text or HEX bytes and right-click for **Copy / Paste / Select All / Clear**, or press **`Cmd-F` / `Ctrl-F`** to search keywords and jump between highlighted matches.
 * **`LF+40ms ▾` Framing** — Choose `Line (\n + 40ms idle)` (splits lines while flushing trailing prompts like `uart:~$ ` after `40 ms`), `10 / 20 / 50 ms` packet gap timeout, or `0 ms` raw chunks.
 * **`Pause` (`暂停`)** — Freezes the viewport for inspection while background capture and live wire byte/throughput counters keep running.
 * **`Save ▾` (`保存 ▾` / `Cmd/Ctrl-S`)** — Export either formatted text logs (`.log`) or raw received bytes (`.bin`).
@@ -175,7 +175,7 @@ The selected encoding applies symmetrically to **incoming RX decoding**, **outgo
 | `Cmd-T` | `Ctrl-T` | Switch between Terminal Mode and Framed Log Mode |
 | `Up` / `Down` | `Up` / `Down` | Recall TX history (single-line input) or send ANSI arrows (Terminal) |
 | `Cmd-K` | `Ctrl-K` | Clear terminal screen and log buffer |
-| `Cmd-F` | `Ctrl-F` | Focus the live frame filter input |
+| `Cmd-F` | `Ctrl-F` | Open keyword search bar in terminal / log (`Enter` / `Shift-Enter` to step matches) |
 | `Cmd-L` | `Ctrl-L` | Focus the bottom manual TX input |
 | `Cmd-R` | `Ctrl-R` | Rescan hardware serial ports |
 | `Cmd-S` | `Ctrl-S` | Save formatted log to disk |

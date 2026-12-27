@@ -7,10 +7,29 @@ const DEFAULT_MAX_TERMINAL_LINES: usize = 5_000;
 const MAX_LINE_CHARS: usize = 1024;
 const MAX_LINE_RAW_BYTES: usize = 4096;
 
+/// Direction of bytes rendered in the interactive terminal (used for RX/TX color coding).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ByteOrigin {
+    #[default]
+    Rx,
+    Tx,
+}
+
+/// A single keyword search hit in the terminal viewport (either TTY or HEX pane).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalMatch {
+    pub row: usize,
+    pub col_start: usize,
+    pub col_end: usize,
+    pub in_hex: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 struct TerminalLine {
     text: String,
+    char_origins: Vec<ByteOrigin>,
     raw_bytes: Vec<u8>,
+    raw_origins: Vec<ByteOrigin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,17 +41,21 @@ enum AnsiState {
 
 /// Interactive line-oriented terminal emulator handling `\r`, `\n`, `\x08`, `\t`,
 /// ANSI CSI SGR color stripping, `\x1b[2J` screen clear, `\x1b[K` erase-to-EOL,
-/// and exact 1-to-1 per-line raw wire bytes for synchronized TTY + HEX split display.
+/// exact 1-to-1 per-line raw wire bytes for synchronized TTY + HEX display,
+/// and per-character / per-byte RX/TX origin tracking.
 #[derive(Debug)]
 pub struct TerminalScreen {
     lines: VecDeque<TerminalLine>,
     active_line: Vec<char>,
+    active_char_origins: Vec<ByteOrigin>,
     active_raw_bytes: Vec<u8>,
+    active_raw_origins: Vec<ByteOrigin>,
     cursor_col: usize,
     max_lines: usize,
     ansi_state: AnsiState,
     csi_params: String,
     pending_multibyte: Vec<u8>,
+    pending_origin: ByteOrigin,
 }
 
 impl Default for TerminalScreen {
@@ -46,19 +69,24 @@ impl TerminalScreen {
         Self {
             lines: VecDeque::with_capacity(512),
             active_line: Vec::with_capacity(128),
+            active_char_origins: Vec::with_capacity(128),
             active_raw_bytes: Vec::with_capacity(256),
+            active_raw_origins: Vec::with_capacity(256),
             cursor_col: 0,
             max_lines: max_lines.max(100),
             ansi_state: AnsiState::Ground,
             csi_params: String::with_capacity(16),
             pending_multibyte: Vec::with_capacity(8),
+            pending_origin: ByteOrigin::Rx,
         }
     }
 
     pub fn clear(&mut self) {
         self.lines.clear();
         self.active_line.clear();
+        self.active_char_origins.clear();
         self.active_raw_bytes.clear();
+        self.active_raw_origins.clear();
         self.cursor_col = 0;
         self.ansi_state = AnsiState::Ground;
         self.csi_params.clear();
@@ -69,51 +97,74 @@ impl TerminalScreen {
         self.lines.is_empty() && self.active_line.is_empty() && self.active_raw_bytes.is_empty()
     }
 
-    /// Feeds incoming raw UART bytes, decoding with `encoding` while preserving
-    /// split multi-byte UTF-8 / UTF-16 trailing fragments across OS read chunks
-    /// and recording exact per-line raw bytes for 1-to-1 TTY <-> HEX display.
+    /// Feeds incoming raw UART bytes (defaulting to [`ByteOrigin::Rx`]).
     pub fn feed_bytes(&mut self, chunk: &[u8], encoding: CharEncoding) {
+        self.feed_bytes_with_origin(chunk, encoding, ByteOrigin::Rx);
+    }
+
+    /// Feeds raw UART bytes tagged with [`ByteOrigin::Rx`] or [`ByteOrigin::Tx`],
+    /// preserving split multi-byte fragments across OS read chunks and recording exact
+    /// per-line raw bytes & per-character origins.
+    pub fn feed_bytes_with_origin(
+        &mut self,
+        chunk: &[u8],
+        encoding: CharEncoding,
+        origin: ByteOrigin,
+    ) {
         if chunk.is_empty() {
             return;
         }
 
+        if !self.pending_multibyte.is_empty() && self.pending_origin != origin {
+            let prev = std::mem::take(&mut self.pending_multibyte);
+            let prev_origin = self.pending_origin;
+            self.feed_complete_bytes(&prev, encoding, prev_origin);
+        }
+        self.pending_origin = origin;
         self.pending_multibyte.extend_from_slice(chunk);
+
         let split_at = complete_encoding_prefix_len(&self.pending_multibyte, encoding);
         if split_at == 0 {
             if self.pending_multibyte.len() >= 8 {
                 let raw = std::mem::take(&mut self.pending_multibyte);
-                self.feed_complete_bytes(&raw, encoding);
+                self.feed_complete_bytes(&raw, encoding, origin);
             }
             return;
         }
 
         let complete: Vec<u8> = self.pending_multibyte.drain(..split_at).collect();
-        self.feed_complete_bytes(&complete, encoding);
+        self.feed_complete_bytes(&complete, encoding, origin);
     }
 
-    fn feed_complete_bytes(&mut self, complete: &[u8], encoding: CharEncoding) {
+    fn feed_complete_bytes(&mut self, complete: &[u8], encoding: CharEncoding, origin: ByteOrigin) {
         for segment in split_encoded_line_segments(complete, encoding) {
-            self.push_active_raw_bytes(segment);
+            self.push_active_raw_bytes(segment, origin);
             let text = decode_bytes_with_encoding(segment, encoding);
-            self.feed_str(&text);
+            self.feed_str_with_origin(&text, origin);
         }
     }
 
-    fn push_active_raw_bytes(&mut self, bytes: &[u8]) {
+    fn push_active_raw_bytes(&mut self, bytes: &[u8], origin: ByteOrigin) {
         let remaining = MAX_LINE_RAW_BYTES.saturating_sub(self.active_raw_bytes.len());
         if remaining > 0 {
             let take = bytes.len().min(remaining);
             self.active_raw_bytes.extend_from_slice(&bytes[..take]);
+            self.active_raw_origins
+                .resize(self.active_raw_bytes.len(), origin);
         }
     }
 
     pub fn feed_str(&mut self, text: &str) {
+        self.feed_str_with_origin(text, ByteOrigin::Rx);
+    }
+
+    fn feed_str_with_origin(&mut self, text: &str, origin: ByteOrigin) {
         for ch in text.chars() {
-            self.process_char(ch);
+            self.process_char(ch, origin);
         }
     }
 
-    fn process_char(&mut self, ch: char) {
+    fn process_char(&mut self, ch: char, origin: ByteOrigin) {
         match self.ansi_state {
             AnsiState::Ground => match ch {
                 '\x1b' => {
@@ -130,18 +181,19 @@ impl TerminalScreen {
                         self.cursor_col -= 1;
                         if self.cursor_col < self.active_line.len() {
                             self.active_line.remove(self.cursor_col);
+                            self.active_char_origins.remove(self.cursor_col);
                         }
                     }
                 }
                 '\t' => {
                     let spaces = 4 - (self.cursor_col % 4);
                     for _ in 0..spaces {
-                        self.put_printable(' ');
+                        self.put_printable(' ', origin);
                     }
                 }
                 '\x07' | '\0' => {}
                 c if c.is_control() => {}
-                c => self.put_printable(c),
+                c => self.put_printable(c, origin),
             },
             AnsiState::Escape => {
                 if ch == '[' {
@@ -169,25 +221,35 @@ impl TerminalScreen {
         }
     }
 
-    fn put_printable(&mut self, ch: char) {
+    fn put_printable(&mut self, ch: char, origin: ByteOrigin) {
         if self.cursor_col >= MAX_LINE_CHARS {
             self.commit_active_line();
         }
         if self.cursor_col < self.active_line.len() {
             self.active_line[self.cursor_col] = ch;
+            self.active_char_origins[self.cursor_col] = origin;
         } else {
             while self.active_line.len() < self.cursor_col {
                 self.active_line.push(' ');
+                self.active_char_origins.push(origin);
             }
             self.active_line.push(ch);
+            self.active_char_origins.push(origin);
         }
         self.cursor_col += 1;
     }
 
     fn commit_active_line(&mut self) {
         let text: String = self.active_line.iter().collect();
+        let char_origins = std::mem::take(&mut self.active_char_origins);
         let raw_bytes = std::mem::take(&mut self.active_raw_bytes);
-        self.lines.push_back(TerminalLine { text, raw_bytes });
+        let raw_origins = std::mem::take(&mut self.active_raw_origins);
+        self.lines.push_back(TerminalLine {
+            text,
+            char_origins,
+            raw_bytes,
+            raw_origins,
+        });
         while self.lines.len() > self.max_lines {
             self.lines.pop_front();
         }
@@ -202,7 +264,9 @@ impl TerminalScreen {
                 if self.csi_params == "2" || self.csi_params == "3" {
                     self.lines.clear();
                     self.active_line.clear();
+                    self.active_char_origins.clear();
                     self.active_raw_bytes.clear();
+                    self.active_raw_origins.clear();
                     self.cursor_col = 0;
                 }
             }
@@ -210,8 +274,10 @@ impl TerminalScreen {
                 // Erase in Line: ESC[K or ESC[0K erases from cursor to end of line
                 if self.csi_params.is_empty() || self.csi_params == "0" {
                     self.active_line.truncate(self.cursor_col);
+                    self.active_char_origins.truncate(self.cursor_col);
                 } else if self.csi_params == "2" {
                     self.active_line.clear();
+                    self.active_char_origins.clear();
                     self.cursor_col = 0;
                 }
             }
@@ -281,6 +347,83 @@ impl TerminalScreen {
         } else {
             format_hex_upper(raw)
         }
+    }
+
+    /// Returns per-character RX/TX origins for `line_at(index, show_cursor)`.
+    pub fn tty_char_origins(&self, index: usize, show_cursor: bool) -> Vec<ByteOrigin> {
+        if let Some(line) = self.lines.get(index) {
+            return line.char_origins.clone();
+        }
+        if !show_cursor {
+            return self.active_char_origins.clone();
+        }
+        let mut out = Vec::with_capacity(self.active_char_origins.len() + 1);
+        for (i, &orig) in self.active_char_origins.iter().enumerate() {
+            if i == self.cursor_col {
+                out.push(ByteOrigin::Rx);
+            }
+            out.push(orig);
+        }
+        if self.cursor_col >= self.active_char_origins.len() {
+            out.push(ByteOrigin::Rx);
+        }
+        out
+    }
+
+    /// Returns per-character RX/TX origins aligned with `hex_line_at(index)` (`"XX YY ..."`).
+    pub fn hex_char_origins(&self, index: usize) -> Vec<ByteOrigin> {
+        let raw_origs: &[ByteOrigin] = if let Some(line) = self.lines.get(index) {
+            &line.raw_origins
+        } else if index == self.lines.len() {
+            &self.active_raw_origins
+        } else {
+            &[]
+        };
+        if raw_origs.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(raw_origs.len() * 3);
+        for (i, &orig) in raw_origs.iter().enumerate() {
+            if i > 0 {
+                out.push(orig);
+            }
+            out.push(orig);
+            out.push(orig);
+        }
+        out
+    }
+
+    /// Case-insensitive substring search across terminal lines (TTY and/or HEX panes).
+    pub fn find_matches(
+        &self,
+        query: &str,
+        include_tty: bool,
+        include_hex: bool,
+    ) -> Vec<TerminalMatch> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let q_chars: Vec<char> = q.to_lowercase().chars().collect();
+        let q_len = q_chars.len();
+        if q_len == 0 {
+            return Vec::new();
+        }
+
+        let total = self.total_lines(true);
+        let mut hits = Vec::new();
+
+        for row in 0..total {
+            if include_tty {
+                let line = self.line_at(row, false);
+                find_char_matches_in_line(&line, &q_chars, row, false, &mut hits);
+            }
+            if include_hex {
+                let hex = self.hex_line_at(row);
+                find_char_matches_in_line(&hex, &q_chars, row, true, &mut hits);
+            }
+        }
+        hits
     }
 
     /// Returns the maximum visual column width across all buffered lines for horizontal scrolling.
@@ -379,6 +522,35 @@ impl TerminalScreen {
             out.push('\n');
         }
         out
+    }
+}
+
+/// Finds all non-overlapping case-insensitive char-index occurrences of `needle` inside `line`.
+fn find_char_matches_in_line(
+    line: &str,
+    needle: &[char],
+    row: usize,
+    in_hex: bool,
+    out: &mut Vec<TerminalMatch>,
+) {
+    let hay: Vec<char> = line.to_lowercase().chars().collect();
+    let n = needle.len();
+    if n == 0 || hay.len() < n {
+        return;
+    }
+    let mut i = 0;
+    while i + n <= hay.len() {
+        if hay[i..i + n] == *needle {
+            out.push(TerminalMatch {
+                row,
+                col_start: i,
+                col_end: i + n,
+                in_hex,
+            });
+            i += n;
+        } else {
+            i += 1;
+        }
     }
 }
 
@@ -558,5 +730,33 @@ mod tests {
         assert_eq!(term.extract_selection(0, 0, 0, 6, false), "whoami");
         assert_eq!(term.extract_selection(0, 3, 1, 2, false), "ami\nls");
         assert_eq!(term.extract_selection(1, 0, 1, 5, true), "6C 73");
+    }
+
+    #[test]
+    fn tracks_rx_tx_origins_per_char_and_finds_keyword_matches() {
+        let mut term = TerminalScreen::new(100);
+        term.feed_bytes_with_origin(b"uart:~$ ", CharEncoding::Utf8, ByteOrigin::Rx);
+        term.feed_bytes_with_origin(b"AT+GMR\r\n", CharEncoding::Utf8, ByteOrigin::Tx);
+        term.feed_bytes_with_origin(b"OK v1.0\r\n", CharEncoding::Utf8, ByteOrigin::Rx);
+
+        let origs = term.tty_char_origins(0, false);
+        assert_eq!(origs.len(), "uart:~$ AT+GMR".len());
+        assert_eq!(origs[0], ByteOrigin::Rx);
+        assert_eq!(origs[8], ByteOrigin::Tx);
+
+        let hex_origs = term.hex_char_origins(0);
+        assert_eq!(hex_origs.len(), term.hex_line_at(0).len());
+        assert_eq!(hex_origs[0], ByteOrigin::Rx);
+        assert_eq!(*hex_origs.last().unwrap(), ByteOrigin::Tx);
+
+        // Search across TTY & HEX (case-insensitive)
+        let hits = term.find_matches("gmr", true, false);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].row, 0);
+        assert_eq!(hits[0].col_start, 11);
+        assert_eq!(hits[0].col_end, 14);
+
+        let hex_hits = term.find_matches("0d 0a", false, true);
+        assert_eq!(hex_hits.len(), 2);
     }
 }

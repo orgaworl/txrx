@@ -20,7 +20,7 @@ use crate::serial::{
     IoCommand, IoEvent, ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT,
     discover_ports,
 };
-use crate::terminal::{TerminalScreen, visual_col_to_char_idx};
+use crate::terminal::{ByteOrigin, TerminalMatch, TerminalScreen, visual_col_to_char_idx};
 use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
 use crate::ui_widgets::{DisplayRow, build_display_rows_encoded, signal_pill};
 use gpui::{
@@ -112,13 +112,14 @@ pub enum ShortcutSlot {
     SwitchWorkMode,
     ClearTerminal,
     ExportLog,
+    FindInLog,
     FocusTx,
     RefreshPorts,
     OpenSettings,
 }
 
 impl ShortcutSlot {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::TxSend,
         Self::TxNewline,
         Self::ToggleConnection,
@@ -126,6 +127,7 @@ impl ShortcutSlot {
         Self::SwitchWorkMode,
         Self::ClearTerminal,
         Self::ExportLog,
+        Self::FindInLog,
         Self::FocusTx,
         Self::RefreshPorts,
         Self::OpenSettings,
@@ -140,6 +142,7 @@ impl ShortcutSlot {
             Self::SwitchWorkMode => "switch_work_mode",
             Self::ClearTerminal => "clear_terminal",
             Self::ExportLog => "export_log",
+            Self::FindInLog => "find_in_log",
             Self::FocusTx => "focus_tx",
             Self::RefreshPorts => "refresh_ports",
             Self::OpenSettings => "open_settings",
@@ -155,6 +158,7 @@ impl ShortcutSlot {
             Self::SwitchWorkMode => t.kb_switch_work_mode(),
             Self::ClearTerminal => t.kb_clear_terminal(),
             Self::ExportLog => t.kb_export_log(),
+            Self::FindInLog => t.kb_find_in_log(),
             Self::FocusTx => t.kb_focus_tx(),
             Self::RefreshPorts => t.kb_refresh_ports(),
             Self::OpenSettings => t.kb_open_settings(),
@@ -170,6 +174,7 @@ impl ShortcutSlot {
             Self::SwitchWorkMode => &kb.switch_work_mode,
             Self::ClearTerminal => &kb.clear_terminal,
             Self::ExportLog => &kb.export_log,
+            Self::FindInLog => &kb.find_in_log,
             Self::FocusTx => &kb.focus_tx,
             Self::RefreshPorts => &kb.refresh_ports,
             Self::OpenSettings => &kb.open_settings,
@@ -185,6 +190,7 @@ impl ShortcutSlot {
             Self::SwitchWorkMode => kb.switch_work_mode = spec,
             Self::ClearTerminal => kb.clear_terminal = spec,
             Self::ExportLog => kb.export_log = spec,
+            Self::FindInLog => kb.find_in_log = spec,
             Self::FocusTx => kb.focus_tx = spec,
             Self::RefreshPorts => kb.refresh_ports = spec,
             Self::OpenSettings => kb.open_settings = spec,
@@ -365,6 +371,11 @@ pub fn bind_workspace_keys_with(kb: &KeybindingsConfig, cx: &mut App) {
             ExportTextLog,
             Some("SerialWorkspace"),
         ),
+        KeyBinding::new(
+            kb.find_in_log.as_str(),
+            FocusFilterInput,
+            Some("SerialWorkspace"),
+        ),
         KeyBinding::new(kb.focus_tx.as_str(), FocusTxInput, Some("SerialWorkspace")),
         KeyBinding::new(
             kb.refresh_ports.as_str(),
@@ -377,8 +388,6 @@ pub fn bind_workspace_keys_with(kb: &KeybindingsConfig, cx: &mut App) {
             Some("SerialWorkspace"),
         ),
         // Standard fixed helpers
-        KeyBinding::new("cmd-f", FocusFilterInput, Some("SerialWorkspace")),
-        KeyBinding::new("ctrl-f", FocusFilterInput, Some("SerialWorkspace")),
         KeyBinding::new("cmd-q", QuitApp, None),
         KeyBinding::new("ctrl-q", QuitApp, None),
         // Interactive Terminal Mode keystrokes
@@ -431,6 +440,7 @@ pub fn rebind_workspace_keys(old: &KeybindingsConfig, new: &KeybindingsConfig, c
             Some("SerialWorkspace"),
         ),
         KeyBinding::new(old.export_log.as_str(), NoAction, Some("SerialWorkspace")),
+        KeyBinding::new(old.find_in_log.as_str(), NoAction, Some("SerialWorkspace")),
         KeyBinding::new(old.focus_tx.as_str(), NoAction, Some("SerialWorkspace")),
         KeyBinding::new(
             old.refresh_ports.as_str(),
@@ -797,6 +807,7 @@ pub struct SerialWorkspace {
     pub columns_resize_state: Entity<ResizableState>,
     pub tty_hex_resize_state: Entity<ResizableState>,
     pub term_vscroll_px: f32,
+    pub term_stick_to_bottom: bool,
     pub term_tty_hscroll_px: f32,
     pub term_hex_hscroll_px: f32,
     term_char_width_px: f32,
@@ -808,6 +819,13 @@ pub struct SerialWorkspace {
     pub term_context_menu: Option<TerminalContextMenu>,
     term_hscroll_drag: Option<HScrollDrag>,
     pending_focus_terminal: bool,
+
+    // Keyword Search Bar state (works across Terminal TTY/HEX and Framed Log)
+    pub show_search_bar: bool,
+    pub search_query: String,
+    pub search_matches: Vec<TerminalMatch>,
+    pub framed_search_rows: Vec<usize>,
+    pub search_cursor: usize,
 
     // Live throughput meters
     last_rate_sample: Instant,
@@ -838,6 +856,7 @@ pub struct SerialWorkspace {
     pub port_input: Entity<InputState>,
     pub baud_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
+    pub search_input: Entity<InputState>,
     pub tx_input: Entity<InputState>,
     pub periodic_input: Entity<InputState>,
     pub quick_name_input: Entity<InputState>,
@@ -925,6 +944,8 @@ impl SerialWorkspace {
                 .placeholder(t.filter_placeholder())
                 .clean_on_escape()
         });
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t.search_placeholder()));
         let tx_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .auto_grow(1, 4)
@@ -992,6 +1013,21 @@ impl SerialWorkspace {
                     this.filter_query = state.read(cx).value().trim().to_string();
                     this.display_dirty = true;
                     this.rebuild_display_rows_if_needed();
+                    this.recompute_search_matches();
+                    cx.notify();
+                }
+            }),
+        );
+
+        subscriptions.push(
+            cx.subscribe(&search_input, |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.search_query = state.read(cx).value().to_string();
+                    this.search_cursor = 0;
+                    this.recompute_search_matches();
+                    if this.search_match_count() > 0 {
+                        this.scroll_to_active_search_match();
+                    }
                     cx.notify();
                 }
             }),
@@ -1161,6 +1197,7 @@ impl SerialWorkspace {
             columns_resize_state,
             tty_hex_resize_state,
             term_vscroll_px: 0.0,
+            term_stick_to_bottom: true,
             term_tty_hscroll_px: 0.0,
             term_hex_hscroll_px: 0.0,
             term_char_width_px: TERM_DEFAULT_CHAR_W,
@@ -1172,6 +1209,11 @@ impl SerialWorkspace {
             term_context_menu: None,
             term_hscroll_drag: None,
             pending_focus_terminal: false,
+            show_search_bar: false,
+            search_query: String::new(),
+            search_matches: Vec::new(),
+            framed_search_rows: Vec::new(),
+            search_cursor: 0,
             last_rate_sample: Instant::now(),
             last_rx_bytes_sample: 0,
             last_tx_bytes_sample: 0,
@@ -1196,6 +1238,7 @@ impl SerialWorkspace {
             port_input,
             baud_input,
             filter_input,
+            search_input,
             tx_input,
             periodic_input,
             quick_name_input,
@@ -1355,6 +1398,9 @@ impl SerialWorkspace {
         });
         self.filter_input.update(cx, |i, cx| {
             i.set_placeholder(t.filter_placeholder(), window, cx)
+        });
+        self.search_input.update(cx, |i, cx| {
+            i.set_placeholder(t.search_placeholder(), window, cx)
         });
         self.tx_input
             .update(cx, |i, cx| i.set_placeholder(tx_ph, window, cx));
@@ -1585,9 +1631,15 @@ impl SerialWorkspace {
                         self.paused_terminal_bytes.extend_from_slice(&bytes);
                     }
                 } else {
-                    self.terminal_screen
-                        .feed_bytes(&bytes, self.config.encoding);
+                    self.terminal_screen.feed_bytes_with_origin(
+                        &bytes,
+                        self.config.encoding,
+                        ByteOrigin::Rx,
+                    );
                     self.scroll_terminal_to_bottom();
+                    if self.show_search_bar && !self.search_query.is_empty() {
+                        self.recompute_search_matches();
+                    }
                 }
 
                 let completed = self
@@ -1603,9 +1655,15 @@ impl SerialWorkspace {
                 note,
             } => {
                 if self.config.terminal_local_echo && !bytes.is_empty() && !self.paused {
-                    self.terminal_screen
-                        .feed_bytes(&bytes, self.config.encoding);
+                    self.terminal_screen.feed_bytes_with_origin(
+                        &bytes,
+                        self.config.encoding,
+                        ByteOrigin::Tx,
+                    );
                     self.scroll_terminal_to_bottom();
+                    if self.show_search_bar && !self.search_query.is_empty() {
+                        self.recompute_search_matches();
+                    }
                 }
                 self.flush_pending_rx_now();
                 self.ingest_entry_kind(EntryKind::Tx, timestamp, bytes, note);
@@ -1674,7 +1732,13 @@ impl SerialWorkspace {
     fn terminal_max_vscroll(&self) -> f32 {
         let count = self.terminal_screen.total_lines(true).max(1) as f32;
         let content_h = count * TERM_ROW_HEIGHT + TERM_PAD_Y * 2.0 + 14.0;
-        let view_h = f32::from(self.tty_pane_bounds.get().size.height).max(200.0);
+        let active_bounds = if self.config.display_mode == DisplayMode::Hex {
+            self.hex_pane_bounds.get()
+        } else {
+            self.tty_pane_bounds.get()
+        };
+        let raw_h = f32::from(active_bounds.size.height);
+        let view_h = if raw_h > 20.0 { raw_h } else { 200.0 };
         (content_h - view_h).max(0.0)
     }
 
@@ -1693,13 +1757,124 @@ impl SerialWorkspace {
 
     fn scroll_terminal_to_bottom(&mut self) {
         if self.config.auto_scroll {
-            let max_v = self.terminal_max_vscroll();
-            self.term_vscroll_px = max_v;
+            self.term_stick_to_bottom = true;
+            self.term_vscroll_px = self.terminal_max_vscroll();
             let count = self.terminal_screen.total_lines(true);
             if count > 0 {
                 self.terminal_scroll
                     .scroll_to_item(count - 1, ScrollStrategy::Bottom);
             }
+        }
+    }
+
+    pub fn open_search_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_search_bar = true;
+        self.recompute_search_matches();
+        self.search_input.update(cx, |i, cx| i.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn close_search_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_search_bar = false;
+        if self.config.work_mode == WorkMode::Terminal {
+            self.focus_terminal(window, cx);
+        } else {
+            window.focus(&self.focus_handle);
+        }
+        cx.notify();
+    }
+
+    pub fn search_match_count(&self) -> usize {
+        if self.config.work_mode == WorkMode::Terminal {
+            self.search_matches.len()
+        } else {
+            self.framed_search_rows.len()
+        }
+    }
+
+    pub fn recompute_search_matches(&mut self) {
+        let q = self.search_query.trim().to_string();
+        if q.is_empty() {
+            self.search_matches.clear();
+            self.framed_search_rows.clear();
+            self.search_cursor = 0;
+            return;
+        }
+        if self.config.work_mode == WorkMode::Terminal {
+            let show_tty = matches!(
+                self.config.display_mode,
+                DisplayMode::Ascii | DisplayMode::Mixed
+            );
+            let show_hex = matches!(
+                self.config.display_mode,
+                DisplayMode::Hex | DisplayMode::Mixed
+            );
+            self.search_matches = self.terminal_screen.find_matches(&q, show_tty, show_hex);
+            if self.search_matches.is_empty() || self.search_cursor >= self.search_matches.len() {
+                self.search_cursor = 0;
+            }
+        } else {
+            self.rebuild_display_rows_if_needed();
+            let q_low = q.to_lowercase();
+            self.framed_search_rows = self
+                .display_rows
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, r)| r.text.to_lowercase().contains(&q_low).then_some(ix))
+                .collect();
+            if self.framed_search_rows.is_empty()
+                || self.search_cursor >= self.framed_search_rows.len()
+            {
+                self.search_cursor = 0;
+            }
+        }
+    }
+
+    pub fn step_search_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let count = self.search_match_count();
+        if count == 0 {
+            return;
+        }
+        if forward {
+            self.search_cursor = (self.search_cursor + 1) % count;
+        } else {
+            self.search_cursor = (self.search_cursor + count - 1) % count;
+        }
+        self.scroll_to_active_search_match();
+        cx.notify();
+    }
+
+    fn scroll_to_active_search_match(&mut self) {
+        if self.config.work_mode == WorkMode::Terminal {
+            let Some(&hit) = self.search_matches.get(self.search_cursor) else {
+                return;
+            };
+            self.term_stick_to_bottom = false;
+            let active_bounds = if hit.in_hex {
+                self.hex_pane_bounds.get()
+            } else {
+                self.tty_pane_bounds.get()
+            };
+            let view_h = f32::from(active_bounds.size.height).max(200.0);
+            let target_y = (hit.row as f32 * TERM_ROW_HEIGHT - view_h * 0.35)
+                .clamp(0.0, self.terminal_max_vscroll());
+            self.term_vscroll_px = target_y;
+
+            let pane = if hit.in_hex {
+                SelectionPane::Hex
+            } else {
+                SelectionPane::Tty
+            };
+            let view_w = f32::from(active_bounds.size.width).max(120.0);
+            let target_x = (hit.col_start as f32 * self.term_char_width_px - view_w * 0.25)
+                .clamp(0.0, self.terminal_max_hscroll(pane));
+            match pane {
+                SelectionPane::Tty => self.term_tty_hscroll_px = target_x,
+                SelectionPane::Hex => self.term_hex_hscroll_px = target_x,
+            }
+        } else if let Some(&row_ix) = self.framed_search_rows.get(self.search_cursor) {
+            self.log_scroll
+                .scroll_to_item(row_ix, ScrollStrategy::Center);
         }
     }
 
@@ -2022,11 +2197,15 @@ impl SerialWorkspace {
         self.display_dirty = false;
         self.selected_entry_id = None;
         self.term_vscroll_px = 0.0;
+        self.term_stick_to_bottom = true;
         self.term_tty_hscroll_px = 0.0;
         self.term_hex_hscroll_px = 0.0;
         self.terminal_selection = None;
         self.terminal_selecting = false;
         self.term_context_menu = None;
+        self.search_matches.clear();
+        self.framed_search_rows.clear();
+        self.search_cursor = 0;
         cx.notify();
     }
 
@@ -3181,89 +3360,68 @@ impl SerialWorkspace {
                                         }
                                     })),
                             )
-                            // Display Format: [TTY | HEX | TTY+HEX] or [文本 | HEX | 混合]
-                            .child(if is_terminal {
+                            // Display Format: Independent multi-select [TTY] + [HEX] (or [文本] + [HEX])
+                            // At least one pane always stays enabled; selecting both shows TTY | HEX split!
+                            .child({
                                 let disp = self.config.display_mode;
-                                ButtonGroup::new("tty-view-tabs")
-                                    .xsmall()
-                                    .compact()
+                                let tty_on =
+                                    matches!(disp, DisplayMode::Ascii | DisplayMode::Mixed);
+                                let hex_on = matches!(disp, DisplayMode::Hex | DisplayMode::Mixed);
+                                let first_label = if is_terminal { "TTY" } else { t.view_text() };
+
+                                h_flex()
+                                    .gap_1()
                                     .child(
                                         Button::new("tty-ascii-btn")
                                             .debug_selector(|| "mode-tty-only".to_string())
-                                            .label("TTY")
-                                            .when(disp == DisplayMode::Ascii, |b| b.custom(soft))
-                                            .when(disp != DisplayMode::Ascii, |b| b.outline()),
+                                            .xsmall()
+                                            .compact()
+                                            .label(first_label)
+                                            .when(tty_on, |b| b.custom(soft))
+                                            .when(!tty_on, |b| b.outline())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.config.display_mode =
+                                                    match this.config.display_mode {
+                                                        DisplayMode::Ascii => DisplayMode::Ascii,
+                                                        DisplayMode::Hex => DisplayMode::Mixed,
+                                                        DisplayMode::Mixed => DisplayMode::Hex,
+                                                    };
+                                                this.terminal_selection = None;
+                                                this.term_context_menu = None;
+                                                this.display_dirty = true;
+                                                this.rebuild_display_rows_if_needed();
+                                                this.recompute_search_matches();
+                                                this.persist_config();
+                                                cx.notify();
+                                            })),
                                     )
                                     .child(
                                         Button::new("tty-hex-btn")
                                             .debug_selector(|| "mode-hex-only".to_string())
+                                            .xsmall()
+                                            .compact()
                                             .label("HEX")
-                                            .when(disp == DisplayMode::Hex, |b| b.custom(soft))
-                                            .when(disp != DisplayMode::Hex, |b| b.outline()),
+                                            .when(hex_on, |b| b.custom(soft))
+                                            .when(!hex_on, |b| b.outline())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.config.display_mode =
+                                                    match this.config.display_mode {
+                                                        DisplayMode::Hex => DisplayMode::Hex,
+                                                        DisplayMode::Ascii => DisplayMode::Mixed,
+                                                        DisplayMode::Mixed => DisplayMode::Ascii,
+                                                    };
+                                                this.terminal_selection = None;
+                                                this.term_context_menu = None;
+                                                this.display_dirty = true;
+                                                this.rebuild_display_rows_if_needed();
+                                                this.recompute_search_matches();
+                                                this.persist_config();
+                                                cx.notify();
+                                            })),
                                     )
-                                    .child(
-                                        Button::new("tty-split-btn")
-                                            .debug_selector(|| "mode-tty-hex".to_string())
-                                            .label(t.tty_hex_split())
-                                            .when(disp == DisplayMode::Mixed, |b| b.custom(soft))
-                                            .when(disp != DisplayMode::Mixed, |b| b.outline()),
-                                    )
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                        if let Some(&ix) = ixs.first() {
-                                            this.config.display_mode = match ix {
-                                                1 => DisplayMode::Hex,
-                                                2 => DisplayMode::Mixed,
-                                                _ => DisplayMode::Ascii,
-                                            };
-                                            this.terminal_selection = None;
-                                            this.term_context_menu = None;
-                                            this.display_dirty = true;
-                                            this.rebuild_display_rows_if_needed();
-                                            this.persist_config();
-                                            cx.notify();
-                                        }
-                                    }))
-                            } else {
-                                let disp = self.config.display_mode;
-                                ButtonGroup::new("direct-view-tabs")
-                                    .xsmall()
-                                    .compact()
-                                    .child(
-                                        Button::new("dv-txt")
-                                            .label(t.view_text())
-                                            .when(disp == DisplayMode::Ascii, |b| b.custom(soft))
-                                            .when(disp != DisplayMode::Ascii, |b| b.outline()),
-                                    )
-                                    .child(
-                                        Button::new("dv-hex")
-                                            .label("HEX")
-                                            .when(disp == DisplayMode::Hex, |b| b.custom(soft))
-                                            .when(disp != DisplayMode::Hex, |b| b.outline()),
-                                    )
-                                    .child(
-                                        Button::new("dv-mix")
-                                            .label(t.view_mix())
-                                            .when(disp == DisplayMode::Mixed, |b| b.custom(soft))
-                                            .when(disp != DisplayMode::Mixed, |b| b.outline()),
-                                    )
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                        if let Some(&ix) = ixs.first() {
-                                            this.config.display_mode = match ix {
-                                                1 => DisplayMode::Hex,
-                                                2 => DisplayMode::Mixed,
-                                                _ => DisplayMode::Ascii,
-                                            };
-                                            this.display_dirty = true;
-                                            this.rebuild_display_rows_if_needed();
-                                            this.persist_config();
-                                            cx.notify();
-                                        }
-                                    }))
                             })
-                            // Framing selector when in Framed / HEX mode
-                            .when(
-                                !is_terminal || self.config.display_mode == DisplayMode::Hex,
-                                |el| {
+                            // Framing selector when in Framed Log mode
+                            .when(!is_terminal, |el| {
                                     el.child(
                                         h_flex()
                                             .justify_between()
@@ -3349,14 +3507,29 @@ impl SerialWorkspace {
                                             .label(t.follow())
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.config.auto_scroll = !this.config.auto_scroll;
+                                                if this.config.auto_scroll {
+                                                    this.scroll_terminal_to_bottom();
+                                                }
                                                 this.persist_config();
                                                 cx.notify();
                                             })),
                                     )
-                                    .when(
-                                        !is_terminal
-                                            || self.config.display_mode == DisplayMode::Hex,
-                                        |el| {
+                                    .child(
+                                        Button::new("tog-colorize-rx-tx")
+                                            .debug_selector(|| "tog-colorize-rx-tx".to_string())
+                                            .xsmall()
+                                            .compact()
+                                            .when(self.config.colorize_rx_tx, |b| b.custom(soft))
+                                            .when(!self.config.colorize_rx_tx, |b| b.outline())
+                                            .label(t.colorize_short())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.config.colorize_rx_tx =
+                                                    !this.config.colorize_rx_tx;
+                                                this.persist_config();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(!is_terminal, |el| {
                                             el.child(
                                                 Button::new("tog-time")
                                                     .xsmall()
@@ -3435,6 +3608,7 @@ impl SerialWorkspace {
         let dark_preset = self.config.dark_preset;
         let lang = self.config.lang;
         let local_echo = self.config.terminal_local_echo;
+        let colorize_rx_tx = self.config.colorize_rx_tx;
         let recording = self.recording_shortcut;
         let kb = self.config.keybindings.clone();
         let is_enter_send = normalize_binding_spec(&kb.tx_send) == "enter"
@@ -3622,6 +3796,55 @@ impl SerialWorkspace {
                                 .checked(local_echo)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                     this.config.terminal_local_echo = *checked;
+                                    this.persist_config();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                // 5. Colorize RX vs TX Switch
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(t.colorize_rx_tx()),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .font_family(platform_mono_font())
+                                        .text_size(px(10.))
+                                        .child(
+                                            div()
+                                                .px_1()
+                                                .rounded(px(3.))
+                                                .bg(p.rx.opacity(0.14))
+                                                .text_color(p.rx)
+                                                .child("RX"),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_1()
+                                                .rounded(px(3.))
+                                                .bg(p.tx.opacity(0.14))
+                                                .text_color(p.tx)
+                                                .child("TX"),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            Switch::new("sw-set-colorize")
+                                .small()
+                                .checked(colorize_rx_tx)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.config.colorize_rx_tx = *checked;
                                     this.persist_config();
                                     cx.notify();
                                 })),
@@ -3951,6 +4174,11 @@ impl SerialWorkspace {
         };
 
         let viewport = self.render_main_viewport(window, cx);
+        let search_bar = if self.show_search_bar {
+            Some(self.render_search_bar(cx))
+        } else {
+            None
+        };
         let inspector = self.render_selected_frame_inspector(cx);
         let manual_panel = self.render_manual_send_panel(cx);
 
@@ -4018,23 +4246,37 @@ impl SerialWorkspace {
                         h_flex()
                             .gap_1()
                             .items_center()
-                            .when(
-                                !is_terminal || self.config.display_mode == DisplayMode::Hex,
-                                |el| {
-                                    el.child(
-                                        div().w(px(108.)).child(
-                                            Input::new(&self.filter_input)
-                                                .xsmall()
-                                                .cleanable(true)
-                                                .prefix(
-                                                    Icon::new(IconName::Search)
-                                                        .xsmall()
-                                                        .text_color(p.text_muted),
-                                                ),
-                                        ),
-                                    )
-                                },
-                            )
+                            .when(!is_terminal, |el| {
+                                el.child(
+                                    div().w(px(108.)).child(
+                                        Input::new(&self.filter_input)
+                                            .xsmall()
+                                            .cleanable(true)
+                                            .prefix(
+                                                Icon::new(IconName::Search)
+                                                    .xsmall()
+                                                    .text_color(p.text_muted),
+                                            ),
+                                    ),
+                                )
+                            })
+                            .child({
+                                let soft = p.soft_toggle_variant(cx);
+                                Button::new("btn-open-search")
+                                    .debug_selector(|| "btn-open-search".to_string())
+                                    .xsmall()
+                                    .compact()
+                                    .when(self.show_search_bar, |b| b.custom(soft))
+                                    .when(!self.show_search_bar, |b| b.ghost())
+                                    .icon(IconName::Search)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if this.show_search_bar {
+                                            this.close_search_bar(window, cx);
+                                        } else {
+                                            this.open_search_bar(window, cx);
+                                        }
+                                    }))
+                            })
                             .child({
                                 let btn = Button::new("tog-pause")
                                     .xsmall()
@@ -4118,6 +4360,8 @@ impl SerialWorkspace {
                             ),
                     ),
             )
+            // 1b. Optional Keyword Search Bar (opened via Cmd/Ctrl+F or Search button)
+            .children(search_bar)
             // 2. Center Upper Area: Terminal Serial Data Viewport
             .child(viewport)
             // 3. Optional Frame Inspector Strip (when a frame is clicked in Framed/HEX mode)
@@ -4126,14 +4370,110 @@ impl SerialWorkspace {
             .child(manual_panel)
     }
 
+    fn render_search_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let total = self.search_match_count();
+        let has_query = !self.search_query.trim().is_empty();
+        let badge = if !has_query {
+            String::new()
+        } else if total == 0 {
+            "0 / 0".to_string()
+        } else {
+            format!("{} / {}", self.search_cursor + 1, total)
+        };
+
+        h_flex()
+            .id("log-search-bar")
+            .debug_selector(|| "log-search-bar".to_string())
+            .h(px(32.))
+            .px_2p5()
+            .gap_1p5()
+            .items_center()
+            .bg(p.bg_panel)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex_1()
+                    .max_w(px(320.))
+                    .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            this.close_search_bar(window, cx);
+                        } else if ev.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            this.step_search_match(!ev.keystroke.modifiers.shift, cx);
+                        }
+                    }))
+                    .child(
+                        Input::new(&self.search_input)
+                            .xsmall()
+                            .cleanable(true)
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .xsmall()
+                                    .text_color(p.text_muted),
+                            ),
+                    ),
+            )
+            .when(!badge.is_empty(), |el| {
+                el.child(
+                    div()
+                        .font_family(platform_mono_font())
+                        .text_size(px(11.))
+                        .text_color(if total == 0 {
+                            p.danger
+                        } else {
+                            p.text_secondary
+                        })
+                        .child(badge),
+                )
+            })
+            .child(
+                Button::new("btn-search-prev")
+                    .debug_selector(|| "btn-search-prev".to_string())
+                    .xsmall()
+                    .compact()
+                    .outline()
+                    .disabled(total == 0)
+                    .icon(IconName::ChevronUp)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.step_search_match(false, cx);
+                    })),
+            )
+            .child(
+                Button::new("btn-search-next")
+                    .debug_selector(|| "btn-search-next".to_string())
+                    .xsmall()
+                    .compact()
+                    .outline()
+                    .disabled(total == 0)
+                    .icon(IconName::ChevronDown)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.step_search_match(true, cx);
+                    })),
+            )
+            .child(
+                Button::new("btn-search-close")
+                    .debug_selector(|| "btn-search-close".to_string())
+                    .xsmall()
+                    .compact()
+                    .ghost()
+                    .icon(IconName::Close)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_search_bar(window, cx);
+                    })),
+            )
+    }
+
     fn render_main_viewport(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.config.work_mode == WorkMode::Terminal
-            && self.config.display_mode != DisplayMode::Hex
-        {
+        if self.config.work_mode == WorkMode::Terminal {
             return self
                 .render_interactive_terminal_viewport(window, cx)
                 .into_any_element();
@@ -4220,11 +4560,11 @@ impl SerialWorkspace {
         }
 
         let line_count = self.terminal_screen.total_lines(true).max(1);
-        let is_split = self.config.display_mode == DisplayMode::Mixed;
+        let disp = self.config.display_mode;
 
-        // Keep vertical scroll clamped to valid range before rendering both synchronized panes
+        // Keep vertical scroll pinned to bottom when auto_scroll is armed, else clamped cleanly
         let max_v = self.terminal_max_vscroll();
-        if self.term_vscroll_px > max_v {
+        if (self.config.auto_scroll && self.term_stick_to_bottom) || self.term_vscroll_px > max_v {
             self.term_vscroll_px = max_v;
         }
         let max_tty_h = self.terminal_max_hscroll(SelectionPane::Tty);
@@ -4236,88 +4576,93 @@ impl SerialWorkspace {
             self.term_hex_hscroll_px = max_hex_h;
         }
 
-        let body = if is_split {
-            let left_tty = self.render_terminal_text_pane(
-                SelectionPane::Tty,
-                line_count,
-                show_cursor,
-                max_tty_h,
-                p,
-                cx,
-            );
-            let right_hex = self.render_terminal_text_pane(
-                SelectionPane::Hex,
-                line_count,
-                false,
-                max_hex_h,
-                p,
-                cx,
-            );
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(
-                    h_resizable("tty-hex-split")
-                        .with_state(&self.tty_hex_resize_state)
-                        .child(
-                            resizable_panel().size_range(px(120.)..Pixels::MAX).child(
-                                v_flex()
-                                    .id("tty-split-left")
-                                    .debug_selector(|| "tty-split-left".to_string())
-                                    .size_full()
-                                    .min_w_0()
-                                    .child(
-                                        h_flex()
-                                            .h(px(22.))
-                                            .px_2p5()
-                                            .items_center()
-                                            .bg(p.bg_header)
-                                            .border_b_1()
-                                            .border_color(p.border)
-                                            .text_size(px(10.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(p.text_muted)
-                                            .child("TTY"),
-                                    )
-                                    .child(left_tty),
+        let body = match disp {
+            DisplayMode::Mixed => {
+                let left_tty = self.render_terminal_text_pane(
+                    SelectionPane::Tty,
+                    line_count,
+                    show_cursor,
+                    max_tty_h,
+                    p,
+                    cx,
+                );
+                let right_hex = self.render_terminal_text_pane(
+                    SelectionPane::Hex,
+                    line_count,
+                    false,
+                    max_hex_h,
+                    p,
+                    cx,
+                );
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        h_resizable("tty-hex-split")
+                            .with_state(&self.tty_hex_resize_state)
+                            .child(
+                                resizable_panel().size_range(px(120.)..Pixels::MAX).child(
+                                    v_flex()
+                                        .id("tty-split-left")
+                                        .debug_selector(|| "tty-split-left".to_string())
+                                        .size_full()
+                                        .min_w_0()
+                                        .child(
+                                            h_flex()
+                                                .h(px(22.))
+                                                .px_2p5()
+                                                .items_center()
+                                                .bg(p.bg_header)
+                                                .border_b_1()
+                                                .border_color(p.border)
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(p.text_muted)
+                                                .child("TTY"),
+                                        )
+                                        .child(left_tty),
+                                ),
+                            )
+                            .child(
+                                resizable_panel().size_range(px(120.)..Pixels::MAX).child(
+                                    v_flex()
+                                        .id("tty-split-right")
+                                        .debug_selector(|| "tty-split-right".to_string())
+                                        .size_full()
+                                        .min_w_0()
+                                        .child(
+                                            h_flex()
+                                                .h(px(22.))
+                                                .px_2p5()
+                                                .items_center()
+                                                .bg(p.bg_header)
+                                                .border_b_1()
+                                                .border_color(p.border)
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(p.text_muted)
+                                                .child("HEX"),
+                                        )
+                                        .child(right_hex),
+                                ),
                             ),
-                        )
-                        .child(
-                            resizable_panel().size_range(px(120.)..Pixels::MAX).child(
-                                v_flex()
-                                    .id("tty-split-right")
-                                    .debug_selector(|| "tty-split-right".to_string())
-                                    .size_full()
-                                    .min_w_0()
-                                    .child(
-                                        h_flex()
-                                            .h(px(22.))
-                                            .px_2p5()
-                                            .items_center()
-                                            .bg(p.bg_header)
-                                            .border_b_1()
-                                            .border_color(p.border)
-                                            .text_size(px(10.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(p.text_muted)
-                                            .child("HEX"),
-                                    )
-                                    .child(right_hex),
-                            ),
-                        ),
+                    )
+                    .into_any_element()
+            }
+            DisplayMode::Hex => self
+                .render_terminal_text_pane(SelectionPane::Hex, line_count, false, max_hex_h, p, cx)
+                .into_any_element(),
+            DisplayMode::Ascii => self
+                .render_terminal_text_pane(
+                    SelectionPane::Tty,
+                    line_count,
+                    show_cursor,
+                    max_tty_h,
+                    p,
+                    cx,
                 )
-                .into_any_element()
-        } else {
-            self.render_terminal_text_pane(
-                SelectionPane::Tty,
-                line_count,
-                show_cursor,
-                max_tty_h,
-                p,
-                cx,
-            )
-            .into_any_element()
+                .into_any_element(),
         };
 
         div()
@@ -4398,6 +4743,16 @@ impl SerialWorkspace {
             SelectionPane::Tty => p.text_primary,
             SelectionPane::Hex => p.text_secondary,
         };
+        let colorize = self.config.colorize_rx_tx;
+        let in_hex = pane == SelectionPane::Hex;
+        let active_search_hit = if self.show_search_bar {
+            self.search_matches.get(self.search_cursor).copied()
+        } else {
+            None
+        };
+        let sel_bg = p.primary.opacity(if p.is_dark { 0.36 } else { 0.24 });
+        let hit_bg = p.warning.opacity(if p.is_dark { 0.30 } else { 0.32 });
+        let active_hit_bg = p.warning.opacity(if p.is_dark { 0.62 } else { 0.68 });
 
         let mut rows_col = v_flex().w_full().pt(px(TERM_PAD_Y)).mt(px(sub_offset_y));
 
@@ -4406,46 +4761,102 @@ impl SerialWorkspace {
                 SelectionPane::Tty => self.terminal_screen.line_at(ix, show_cursor),
                 SelectionPane::Hex => self.terminal_screen.hex_line_at(ix),
             };
-
-            let row_content = if let Some((s_pos, e_pos)) = sel_range
-                && ix >= s_pos.row
-                && ix <= e_pos.row
-            {
-                let chars: Vec<char> = line.chars().collect();
-                let lo = if ix == s_pos.row {
-                    s_pos.col.min(chars.len())
-                } else {
-                    0
-                };
-                let hi = if ix == e_pos.row {
-                    e_pos.col.min(chars.len())
-                } else {
-                    chars.len()
-                };
-                let prefix: String = chars[..lo].iter().collect();
-                let selected: String = chars[lo..hi].iter().collect();
-                let suffix: String = chars[hi..].iter().collect();
-
-                h_flex()
-                    .whitespace_nowrap()
-                    .ml(px(-hscroll_px))
-                    .child(prefix)
-                    .when(!selected.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .bg(p.primary.opacity(if p.is_dark { 0.36 } else { 0.24 }))
-                                .rounded(px(2.))
-                                .child(selected),
-                        )
-                    })
-                    .child(suffix)
-                    .into_any_element()
+            let origins = if colorize {
+                match pane {
+                    SelectionPane::Tty => self.terminal_screen.tty_char_origins(ix, show_cursor),
+                    SelectionPane::Hex => self.terminal_screen.hex_char_origins(ix),
+                }
             } else {
+                Vec::new()
+            };
+
+            let row_has_sel = sel_range.is_some_and(|(s, e)| ix >= s.row && ix <= e.row);
+            let row_hits: Vec<TerminalMatch> = if self.show_search_bar {
+                self.search_matches
+                    .iter()
+                    .copied()
+                    .filter(|m| m.row == ix && m.in_hex == in_hex)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            let row_content = if !row_has_sel && row_hits.is_empty() && !colorize {
                 div()
                     .whitespace_nowrap()
                     .ml(px(-hscroll_px))
                     .child(line)
                     .into_any_element()
+            } else {
+                let chars: Vec<char> = line.chars().collect();
+                let (sel_lo, sel_hi) = if let Some((s_pos, e_pos)) = sel_range
+                    && ix >= s_pos.row
+                    && ix <= e_pos.row
+                {
+                    let lo = if ix == s_pos.row {
+                        s_pos.col.min(chars.len())
+                    } else {
+                        0
+                    };
+                    let hi = if ix == e_pos.row {
+                        e_pos.col.min(chars.len())
+                    } else {
+                        chars.len()
+                    };
+                    (lo, hi)
+                } else {
+                    (0, 0)
+                };
+
+                // Coalesce consecutive characters sharing identical (fg, bg) into minimal spans
+                let mut spans: Vec<(String, gpui::Hsla, Option<gpui::Hsla>)> = Vec::new();
+                for (ci, &ch) in chars.iter().enumerate() {
+                    let fg = if colorize {
+                        match origins.get(ci).copied().unwrap_or(ByteOrigin::Rx) {
+                            ByteOrigin::Rx => p.rx,
+                            ByteOrigin::Tx => p.tx,
+                        }
+                    } else {
+                        text_color
+                    };
+
+                    let bg = if ci >= sel_lo && ci < sel_hi {
+                        Some(sel_bg)
+                    } else if let Some(act) = active_search_hit
+                        && act.row == ix
+                        && act.in_hex == in_hex
+                        && ci >= act.col_start
+                        && ci < act.col_end
+                    {
+                        Some(active_hit_bg)
+                    } else if row_hits.iter().any(|m| ci >= m.col_start && ci < m.col_end) {
+                        Some(hit_bg)
+                    } else {
+                        None
+                    };
+
+                    if let Some(last) = spans.last_mut()
+                        && last.1 == fg
+                        && last.2 == bg
+                    {
+                        last.0.push(ch);
+                    } else {
+                        let mut s = String::with_capacity(16);
+                        s.push(ch);
+                        spans.push((s, fg, bg));
+                    }
+                }
+
+                let mut flex = h_flex().whitespace_nowrap().ml(px(-hscroll_px));
+                for (txt, fg, bg) in spans {
+                    flex = flex.child(
+                        div()
+                            .text_color(fg)
+                            .when_some(bg, |el, col| el.bg(col).rounded(px(2.)))
+                            .child(txt),
+                    );
+                }
+                flex.into_any_element()
             };
 
             rows_col = rows_col.child(
@@ -4635,6 +5046,11 @@ impl SerialWorkspace {
                 if dy.abs() > 0.01 {
                     let max_v = this.terminal_max_vscroll();
                     this.term_vscroll_px = (this.term_vscroll_px - dy).clamp(0.0, max_v);
+                    if dy > 0.01 {
+                        this.term_stick_to_bottom = false;
+                    } else if this.term_vscroll_px >= max_v - 4.0 {
+                        this.term_stick_to_bottom = true;
+                    }
                 }
                 if dx.abs() > 0.01 {
                     let max_h = this.terminal_max_hscroll(pane);
@@ -4833,7 +5249,18 @@ impl SerialWorkspace {
 
         let show_ts = self.config.show_timestamps;
         let show_dir = self.config.show_direction;
+        let colorize = self.config.colorize_rx_tx;
         let selected_id = self.selected_entry_id;
+        let active_search_row = if self.show_search_bar {
+            self.framed_search_rows.get(self.search_cursor).copied()
+        } else {
+            None
+        };
+        let search_rows = if self.show_search_bar {
+            self.framed_search_rows.clone()
+        } else {
+            Vec::new()
+        };
 
         div().flex_1().min_h_0().bg(p.bg_app).py_0p5().child(
             uniform_list(
@@ -4847,10 +5274,33 @@ impl SerialWorkspace {
                         };
                         let entry_id = row.entry_id;
                         let is_selected = selected_id == Some(entry_id);
+                        let is_active_hit = active_search_row == Some(ix);
+                        let is_hit = !is_active_hit && search_rows.binary_search(&ix).is_ok();
                         let (tag_color, body_color) = match row.kind {
-                            EntryKind::Rx => (p.rx, p.text_primary),
-                            EntryKind::Tx => (p.tx, p.tx),
+                            EntryKind::Rx => {
+                                if colorize {
+                                    (p.rx, p.rx)
+                                } else {
+                                    (p.text_muted, p.text_primary)
+                                }
+                            }
+                            EntryKind::Tx => {
+                                if colorize {
+                                    (p.tx, p.tx)
+                                } else {
+                                    (p.text_muted, p.text_primary)
+                                }
+                            }
                             EntryKind::System => (p.sys, p.sys),
+                        };
+                        let row_bg = if is_active_hit {
+                            p.warning.opacity(0.32)
+                        } else if is_hit {
+                            p.warning.opacity(0.14)
+                        } else if is_selected {
+                            p.bg_selected
+                        } else {
+                            gpui::transparent_black()
                         };
 
                         elements.push(
@@ -4866,14 +5316,10 @@ impl SerialWorkspace {
                                 .font_family(platform_mono_font())
                                 .text_size(px(12.))
                                 .cursor_pointer()
-                                .bg(if is_selected {
-                                    p.bg_selected
-                                } else {
-                                    gpui::transparent_black()
-                                })
+                                .bg(row_bg)
                                 .hover(move |s| {
-                                    if is_selected {
-                                        s.bg(p.bg_selected)
+                                    if is_selected || is_active_hit {
+                                        s.bg(row_bg)
                                     } else {
                                         s.bg(p.bg_hover)
                                     }
@@ -5966,7 +6412,7 @@ impl Render for SerialWorkspace {
                 this.add_composer_to_presets(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusFilterInput, window, cx| {
-                this.filter_input.update(cx, |i, cx| i.focus(window, cx));
+                this.open_search_bar(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusTxInput, window, cx| {
                 this.tx_input.update(cx, |i, cx| i.focus(window, cx));

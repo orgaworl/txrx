@@ -345,6 +345,8 @@ pub struct KeybindingsConfig {
     pub clear_terminal: String,
     /// Save formatted log to disk.
     pub export_log: String,
+    /// Open keyword search bar in terminal / log viewport.
+    pub find_in_log: String,
     /// Focus the bottom manual input box.
     pub focus_tx: String,
     /// Rescan hardware serial ports.
@@ -368,6 +370,7 @@ impl Default for KeybindingsConfig {
             switch_work_mode: format!("{m}-t"),
             clear_terminal: format!("{m}-k"),
             export_log: format!("{m}-s"),
+            find_in_log: format!("{m}-f"),
             focus_tx: format!("{m}-l"),
             refresh_ports: format!("{m}-r"),
             open_settings: format!("{m}-,"),
@@ -387,6 +390,7 @@ impl KeybindingsConfig {
             (&mut self.switch_work_mode, def.switch_work_mode),
             (&mut self.clear_terminal, def.clear_terminal),
             (&mut self.export_log, def.export_log),
+            (&mut self.find_in_log, def.find_in_log),
             (&mut self.focus_tx, def.focus_tx),
             (&mut self.refresh_ports, def.refresh_ports),
             (&mut self.open_settings, def.open_settings),
@@ -410,6 +414,7 @@ pub struct WorkspaceConfig {
     pub encoding: CharEncoding,
     pub lang: UiLang,
     pub terminal_local_echo: bool,
+    pub colorize_rx_tx: bool,
     pub display_mode: DisplayMode,
     pub framing_mode: FramingMode,
     pub show_timestamps: bool,
@@ -440,6 +445,7 @@ impl Default for WorkspaceConfig {
             encoding: CharEncoding::Utf8,
             lang: UiLang::Zh,
             terminal_local_echo: true,
+            colorize_rx_tx: true,
             display_mode: DisplayMode::Ascii,
             framing_mode: FramingMode::default(),
             show_timestamps: true,

@@ -165,6 +165,18 @@ impl I18n {
     pub fn tty_hex_split(self) -> &'static str {
         self.pick("TTY+HEX", "TTY+HEX")
     }
+    pub fn colorize_rx_tx(self) -> &'static str {
+        self.pick("颜色区分收发 (RX/TX)", "Colorize RX / TX")
+    }
+    pub fn colorize_short(self) -> &'static str {
+        self.pick("收发着色", "RX/TX")
+    }
+    pub fn search_placeholder(self) -> &'static str {
+        self.pick("搜索日志关键词 / HEX...", "Search log / HEX...")
+    }
+    pub fn kb_find_in_log(self) -> &'static str {
+        self.pick("搜索日志关键词", "Search in Log")
+    }
     pub fn save(self) -> &'static str {
         self.pick("保存", "Save")
     }

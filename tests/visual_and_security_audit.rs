@@ -11,8 +11,8 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Root, Sizable};
 use gpui_serial::app::{
-    AddComposerToPresets, ClearTerminal, ConnectionState, SerialWorkspace, TermEnter,
-    ToggleThemeMode, bind_workspace_keys,
+    AddComposerToPresets, ClearTerminal, ConnectionState, FocusFilterInput, SerialWorkspace,
+    TermEnter, ToggleThemeMode, bind_workspace_keys,
 };
 use gpui_serial::config::{DarkThemePreset, ThemeMode, WorkMode, WorkspaceConfig};
 use gpui_serial::framing::{
@@ -639,16 +639,100 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         "Pressing Enter in the bottom input box must transmit the payload"
     );
 
-    // 1c. Verify simultaneous TTY+HEX split view, draggable divider, horizontal scroll, drag selection, and right-click context menu!
-    let split_btn = vcx
-        .debug_bounds("mode-tty-hex")
-        .expect("TTY+HEX split toggle button");
-    vcx.simulate_click(split_btn.center(), Modifiers::none());
+    // 1c. Verify independent [TTY] + [HEX] multi-select toggles, draggable divider, horizontal scroll,
+    // auto-scroll on new output, keyword Search Bar (Cmd/Ctrl+F), RX/TX coloring toggle, drag selection, and right-click menu!
+    // Starting in TTY-only (Ascii): clicking HEX enables BOTH (DisplayMode::Mixed split)!
+    let hex_toggle = vcx
+        .debug_bounds("mode-hex-only")
+        .expect("HEX independent toggle button");
+    vcx.simulate_click(hex_toggle.center(), Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(
         ws.read_with(&vcx, |w, _| w.config.display_mode),
         DisplayMode::Mixed
     );
+
+    // Toggling TTY off while HEX is on switches to HEX-only; clicking HEX again cannot disable the sole active pane!
+    let tty_toggle = vcx
+        .debug_bounds("mode-tty-only")
+        .expect("TTY independent toggle button");
+    vcx.simulate_click(tty_toggle.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.display_mode),
+        DisplayMode::Hex
+    );
+    vcx.simulate_click(hex_toggle.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.display_mode),
+        DisplayMode::Hex,
+        "At least one of TTY / HEX must remain enabled"
+    );
+    // Re-enable TTY so BOTH TTY + HEX are active (split view)
+    vcx.simulate_click(tty_toggle.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.display_mode),
+        DisplayMode::Mixed
+    );
+
+    // Verify RX/TX colorize toggle works in Left Column
+    assert!(ws.read_with(&vcx, |w, _| w.config.colorize_rx_tx));
+    let colorize_btn = vcx
+        .debug_bounds("tog-colorize-rx-tx")
+        .expect("RX/TX colorize toggle");
+    vcx.simulate_click(colorize_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!ws.read_with(&vcx, |w, _| w.config.colorize_rx_tx));
+    vcx.simulate_click(colorize_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| w.config.colorize_rx_tx));
+
+    // Verify auto-scroll keeps latest lines in view when 40 lines arrive
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.clear_terminal(cx);
+        for i in 0..45 {
+            let line = format!("stream_line_{i:02}_needle\r\n");
+            w.terminal_screen
+                .feed_bytes(line.as_bytes(), CharEncoding::Utf8);
+        }
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(
+        ws.read_with(&vcx, |w, _| w.term_vscroll_px > 100.0),
+        "Terminal must auto-scroll to latest bottom output when new lines arrive"
+    );
+
+    // Verify keyword Search Bar opens via shortcut (FocusFilterInput), finds matches, steps, and closes!
+    ws.update_in(&mut vcx, |w, window, _| {
+        window.focus(&w.focus_handle);
+    });
+    vcx.dispatch_action(FocusFilterInput);
+    vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| w.show_search_bar));
+    assert!(
+        vcx.debug_bounds("log-search-bar").is_some(),
+        "Search bar must appear on Cmd/Ctrl+F"
+    );
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.search_input
+            .update(cx, |i, cx| i.set_value("needle", window, cx));
+    });
+    vcx.run_until_parked();
+    assert!(
+        ws.read_with(&vcx, |w, _| w.search_match_count() >= 45),
+        "Search bar must find all matching lines"
+    );
+    let next_hit = vcx.debug_bounds("btn-search-next").unwrap();
+    vcx.simulate_click(next_hit.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.search_cursor), 1);
+    let close_search = vcx.debug_bounds("btn-search-close").unwrap();
+    vcx.simulate_click(close_search.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!ws.read_with(&vcx, |w, _| w.show_search_bar));
 
     ws.update_in(&mut vcx, |w, _, cx| {
         w.clear_terminal(cx);
@@ -778,10 +862,14 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         "Right-click Paste must transmit clipboard contents to the connected serial port"
     );
 
-    // Switch back to TTY-only mode before continuing
-    let tty_only_btn = vcx.debug_bounds("mode-tty-only").unwrap();
-    vcx.simulate_click(tty_only_btn.center(), Modifiers::none());
+    // Switch back to TTY-only mode by toggling HEX off before continuing
+    let hex_off_btn = vcx.debug_bounds("mode-hex-only").unwrap();
+    vcx.simulate_click(hex_off_btn.center(), Modifiers::none());
     vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.display_mode),
+        DisplayMode::Ascii
+    );
 
     // 2. Switch encoding to GBK and verify genuine 8-byte GBK + CRLF transmission & decoding
     ws.update_in(&mut vcx, |w, window, cx| {
