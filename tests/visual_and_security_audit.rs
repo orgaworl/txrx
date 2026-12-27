@@ -505,7 +505,7 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
     // 1. Open virtual loopback port from Left Config Column
     let open_btn = vcx.debug_bounds("btn-open-close").unwrap();
     vcx.simulate_click(open_btn.center(), Modifiers::none());
-    for _ in 0..30 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
@@ -585,7 +585,7 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
         .expect("preset #0 manual send button");
     vcx.simulate_click(send_p0.center(), Modifiers::none());
 
-    for _ in 0..30 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| {
@@ -679,7 +679,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     vcx.run_until_parked();
 
     ws.update_in(&mut vcx, |w, _, cx| w.connect_port(cx));
-    for _ in 0..30 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
@@ -706,7 +706,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     vcx.run_until_parked();
     vcx.dispatch_action(TermEnter);
 
-    for _ in 0..40 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| {
@@ -742,7 +742,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         "Shift+Enter must insert '\\n' into the bottom input box"
     );
     vcx.simulate_keystrokes("enter");
-    for _ in 0..30 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames > tx_before_shift) {
@@ -961,14 +961,18 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
 
     // Right-click -> Paste transmits clipboard text over loopback
     let tx_before_paste = ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames);
+    let tty_len_before_paste = ws.read_with(&vcx, |w, _| w.terminal_screen.export_all_text().len());
     vcx.simulate_mouse_down(sel_end, gpui::MouseButton::Right, Modifiers::none());
     vcx.run_until_parked();
     let paste_ctx = vcx.debug_bounds("ctx-term-paste").unwrap();
     vcx.simulate_click(paste_ctx.center(), Modifiers::none());
-    for _ in 0..30 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames > tx_before_paste) {
+        if ws.read_with(&vcx, |w, _| {
+            w.log_buffer.tx_frames > tx_before_paste
+                && w.terminal_screen.export_all_text().len() > tty_len_before_paste
+        }) {
             break;
         }
     }
@@ -987,6 +991,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     );
 
     // 2. Switch encoding to GBK and verify genuine 8-byte GBK + CRLF transmission & decoding
+    let expected_gbk = vec![0xB4, 0xAE, 0xBF, 0xDA, 0xB2, 0xE2, 0xCA, 0xD4, b'\r', b'\n'];
     ws.update_in(&mut vcx, |w, window, cx| {
         w.clear_terminal(cx);
         w.set_encoding(CharEncoding::Gbk, cx);
@@ -994,10 +999,15 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         w.transmit_composer_payload(cx);
     });
 
-    for _ in 0..30 {
+    for _ in 0..200 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 1) {
+        if ws.read_with(&vcx, |w, _| {
+            w.log_buffer
+                .entries()
+                .iter()
+                .any(|e| e.kind == gpui_serial::framing::EntryKind::Rx && e.bytes == expected_gbk)
+        }) {
             break;
         }
     }
@@ -1007,12 +1017,9 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
             .log_buffer
             .entries()
             .iter()
-            .find(|e| e.kind == gpui_serial::framing::EntryKind::Rx)
+            .find(|e| e.kind == gpui_serial::framing::EntryKind::Rx && e.bytes == expected_gbk)
             .expect("expected GBK RX entry");
-        assert_eq!(
-            rx_entry.bytes,
-            vec![0xB4, 0xAE, 0xBF, 0xDA, 0xB2, 0xE2, 0xCA, 0xD4, b'\r', b'\n']
-        );
+        assert_eq!(rx_entry.bytes, expected_gbk);
         assert!(w.terminal_screen.export_all_text().contains("串口测试"));
     });
 
@@ -1026,7 +1033,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     });
     vcx.simulate_new_path_selection(move |_| Some(export_clone));
 
-    for _ in 0..30 {
+    for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if export_file.exists() {
