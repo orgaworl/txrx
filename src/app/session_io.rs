@@ -4,7 +4,7 @@ use super::{
     ConnectionState, FileTransferStatus, MAX_PAUSED_QUEUE, MAX_SEND_FILE_BYTES, SerialWorkspace,
     WRAP_COLUMN_WIDTH,
 };
-use crate::config::{DarkThemePreset, ThemeMode, WorkMode};
+use crate::config::{DarkThemePreset, LightThemePreset, ThemeMode, WorkMode};
 use crate::framing::{EntryKind, LogEntry};
 use crate::i18n::{I18n, UiLang};
 use crate::protocol::{
@@ -12,7 +12,7 @@ use crate::protocol::{
 };
 use crate::serial::{IoCommand, IoEvent, ModemLines, SerialSession, discover_ports};
 use crate::terminal::ByteOrigin;
-use crate::theme::sync_component_theme_and_locale;
+use crate::theme::{resolve_is_dark, sync_component_theme_and_locale};
 use crate::ui_widgets::build_display_rows_encoded;
 use gpui::{
     AppContext, ClipboardItem, Context, Focusable, PathPromptOptions, ScrollStrategy, Window,
@@ -106,14 +106,59 @@ impl SerialWorkspace {
             .is_err();
     }
 
+    pub fn sync_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        sync_component_theme_and_locale(
+            self.config.theme,
+            self.config.light_preset,
+            self.config.dark_preset,
+            self.config.lang,
+            Some(window),
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn set_terminal_font_size(&mut self, size: u8, cx: &mut Context<Self>) {
+        let clamped = size.clamp(10, 18);
+        if self.config.terminal_font_size != clamped {
+            self.config.terminal_font_size = clamped;
+            self.persist_config();
+            cx.notify();
+        }
+    }
+
     pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_theme_mode(self.config.theme.toggle(), window, cx);
+        let currently_dark = resolve_is_dark(self.config.theme, window.appearance());
+        self.set_theme_mode(ThemeMode::toggle_from_dark(currently_dark), window, cx);
     }
 
     pub fn set_theme_mode(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
         self.config.theme = mode;
         sync_component_theme_and_locale(
             self.config.theme,
+            self.config.light_preset,
+            self.config.dark_preset,
+            self.config.lang,
+            Some(window),
+            cx,
+        );
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub fn set_light_preset(
+        &mut self,
+        preset: LightThemePreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.config.light_preset = preset;
+        if resolve_is_dark(self.config.theme, window.appearance()) {
+            self.config.theme = ThemeMode::Light;
+        }
+        sync_component_theme_and_locale(
+            self.config.theme,
+            self.config.light_preset,
             self.config.dark_preset,
             self.config.lang,
             Some(window),
@@ -130,9 +175,12 @@ impl SerialWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.config.dark_preset = preset;
-        self.config.theme = ThemeMode::Dark;
+        if !resolve_is_dark(self.config.theme, window.appearance()) {
+            self.config.theme = ThemeMode::Dark;
+        }
         sync_component_theme_and_locale(
             self.config.theme,
+            self.config.light_preset,
             self.config.dark_preset,
             self.config.lang,
             Some(window),
@@ -150,6 +198,7 @@ impl SerialWorkspace {
         self.config.lang = lang;
         sync_component_theme_and_locale(
             self.config.theme,
+            self.config.light_preset,
             self.config.dark_preset,
             self.config.lang,
             Some(window),

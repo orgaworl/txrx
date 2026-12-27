@@ -16,7 +16,7 @@ use std::ops::Range;
 impl SerialWorkspace {
     pub(super) fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.rebuild_display_rows_if_needed();
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let t = self.i18n();
         let row_count = self.display_rows.len();
 
@@ -57,6 +57,8 @@ impl SerialWorkspace {
             Vec::new()
         };
 
+        let font_sz = self.term_font_size_px();
+        let row_h = (font_sz + 7.0).max(18.0);
         div().flex_1().min_h_0().bg(p.bg_app).py_0p5().child(
             uniform_list(
                 "serial-terminal-rows",
@@ -105,11 +107,11 @@ impl SerialWorkspace {
                                 .items_center()
                                 .gap_1p5()
                                 .w_full()
-                                .h(px(19.))
+                                .h(px(row_h))
                                 .px_2p5()
                                 .overflow_hidden()
                                 .font_family(platform_mono_font())
-                                .text_size(px(12.))
+                                .text_size(px(font_sz))
                                 .cursor_pointer()
                                 .bg(row_bg)
                                 .hover(move |s| {
@@ -196,7 +198,7 @@ impl SerialWorkspace {
             .find(|e| e.id == selected_id)?
             .clone();
 
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let hex_str = if entry.bytes.is_empty() {
             entry.note.clone().unwrap_or_default()
         } else {

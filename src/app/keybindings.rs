@@ -21,6 +21,9 @@ actions!(
         ToggleLanguage,
         SwitchWorkMode,
         OpenSettings,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
         QuitApp,
     ]
 );
@@ -49,6 +52,7 @@ pub enum SettingsTab {
     #[default]
     Appearance,
     Shortcuts,
+    About,
 }
 
 /// Identifies a customizable shortcut row in Settings.
@@ -337,6 +341,14 @@ pub fn bind_workspace_keys_with(kb: &KeybindingsConfig, cx: &mut App) {
             Some("SerialWorkspace"),
         ),
         // Standard fixed helpers
+        KeyBinding::new("cmd-=", ZoomIn, Some("SerialWorkspace")),
+        KeyBinding::new("cmd-+", ZoomIn, Some("SerialWorkspace")),
+        KeyBinding::new("cmd--", ZoomOut, Some("SerialWorkspace")),
+        KeyBinding::new("cmd-0", ZoomReset, Some("SerialWorkspace")),
+        KeyBinding::new("ctrl-=", ZoomIn, Some("SerialWorkspace")),
+        KeyBinding::new("ctrl-+", ZoomIn, Some("SerialWorkspace")),
+        KeyBinding::new("ctrl--", ZoomOut, Some("SerialWorkspace")),
+        KeyBinding::new("ctrl-0", ZoomReset, Some("SerialWorkspace")),
         KeyBinding::new("cmd-q", QuitApp, None),
         KeyBinding::new("ctrl-q", QuitApp, None),
         // Interactive Terminal Mode keystrokes

@@ -135,26 +135,50 @@ impl FlowControlSetting {
     }
 }
 
-/// Color theme preference for the flat utilitarian UI (defaults to Light / Daylight).
+/// Color theme preference for the flat utilitarian UI (defaults to following the OS appearance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
-    Dark,
     #[default]
+    System,
     Light,
+    Dark,
 }
 
 impl ThemeMode {
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::Dark => Self::Light,
-            Self::Light => Self::Dark,
+    pub fn toggle_from_dark(is_currently_dark: bool) -> Self {
+        if is_currently_dark {
+            Self::Light
+        } else {
+            Self::Dark
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark",
+            Self::System => "System",
             Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+/// Light mode color palette preset selectable in Settings (`Default`, `Nord`, or `One Dark`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LightThemePreset {
+    #[default]
+    Default,
+    Nord,
+    OneDark,
+}
+
+impl LightThemePreset {
+    pub const ALL: [Self; 3] = [Self::Default, Self::Nord, Self::OneDark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Nord => "Nord",
+            Self::OneDark => "One Dark",
         }
     }
 }
@@ -430,7 +454,11 @@ pub struct WorkspaceConfig {
     pub file_chunk_size: usize,
     pub file_chunk_delay_ms: u64,
     pub theme: ThemeMode,
+    pub light_preset: LightThemePreset,
     pub dark_preset: DarkThemePreset,
+    pub terminal_font_size: u8,
+    pub window_width: u32,
+    pub window_height: u32,
     pub keybindings: KeybindingsConfig,
     pub show_quick_panel: bool,
     pub quick_commands: Vec<QuickCommand>,
@@ -443,7 +471,7 @@ impl Default for WorkspaceConfig {
             serial: SerialConfig::default(),
             work_mode: WorkMode::Terminal,
             encoding: CharEncoding::Utf8,
-            lang: UiLang::Zh,
+            lang: UiLang::System,
             terminal_local_echo: true,
             colorize_rx_tx: true,
             display_mode: DisplayMode::Ascii,
@@ -460,8 +488,12 @@ impl Default for WorkspaceConfig {
             periodic_interval_ms: 1000,
             file_chunk_size: 256,
             file_chunk_delay_ms: 5,
-            theme: ThemeMode::Light,
+            theme: ThemeMode::System,
+            light_preset: LightThemePreset::Default,
             dark_preset: DarkThemePreset::Nord,
+            terminal_font_size: 12,
+            window_width: 1120,
+            window_height: 680,
             keybindings: KeybindingsConfig::default(),
             show_quick_panel: false,
             quick_commands: default_quick_commands(),
@@ -578,6 +610,9 @@ impl WorkspaceConfig {
         self.file_chunk_size = self.file_chunk_size.clamp(16, 16_384);
         self.file_chunk_delay_ms = self.file_chunk_delay_ms.min(5_000);
         self.auto_scroll = true;
+        self.terminal_font_size = self.terminal_font_size.clamp(10, 18);
+        self.window_width = self.window_width.clamp(820, 3840);
+        self.window_height = self.window_height.clamp(480, 2160);
         self.keybindings.sanitize();
         if self.tx_history.len() > MAX_TX_HISTORY {
             self.tx_history.truncate(MAX_TX_HISTORY);

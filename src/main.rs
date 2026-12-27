@@ -9,11 +9,11 @@ use gpui::{
 };
 use gpui_component::Root;
 use gpui_serial::app::{
-    AddComposerToPresets, ClearTerminal, ExportTextLog, OpenSettings, QuitApp, RefreshPortList,
-    SerialWorkspace, SwitchWorkMode, ToggleConnection, ToggleLanguage, ToggleThemeMode,
-    bind_workspace_keys,
+    AddComposerToPresets, ClearTerminal, ExportTextLog, FocusFilterInput, OpenSettings, QuitApp,
+    RefreshPortList, SerialWorkspace, SwitchWorkMode, ToggleConnection, ToggleLanguage,
+    ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset, bind_workspace_keys,
 };
-use gpui_serial::config::WorkMode;
+use gpui_serial::config::{WorkMode, WorkspaceConfig};
 
 fn main() {
     Application::new()
@@ -36,6 +36,10 @@ fn main() {
                     ],
                 },
                 Menu {
+                    name: "Edit".into(),
+                    items: vec![MenuItem::action("Find in Log...", FocusFilterInput)],
+                },
+                Menu {
                     name: "Port".into(),
                     items: vec![
                         MenuItem::action("Open / Close Port", ToggleConnection),
@@ -48,6 +52,10 @@ fn main() {
                 Menu {
                     name: "View".into(),
                     items: vec![
+                        MenuItem::action("Zoom In", ZoomIn),
+                        MenuItem::action("Zoom Out", ZoomOut),
+                        MenuItem::action("Reset Font Size", ZoomReset),
+                        MenuItem::separator(),
                         MenuItem::action("Switch Terminal / Framed Mode", SwitchWorkMode),
                         MenuItem::action("Toggle Light / Dark Theme", ToggleThemeMode),
                         MenuItem::action("Switch Chinese / English", ToggleLanguage),
@@ -64,7 +72,15 @@ fn main() {
             })
             .detach();
 
-            let bounds = Bounds::centered(None, size(px(1120.), px(680.)), cx);
+            let saved_cfg = WorkspaceConfig::load();
+            let bounds = Bounds::centered(
+                None,
+                size(
+                    px(saved_cfg.window_width as f32),
+                    px(saved_cfg.window_height as f32),
+                ),
+                cx,
+            );
             let mut workspace_entity: Option<Entity<SerialWorkspace>> = None;
 
             let window = cx

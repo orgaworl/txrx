@@ -1,8 +1,8 @@
 //! Center Column header, keyword search bar, interactive TTY / HEX / Split viewport, mouse selection, and context menu.
 
 use super::{
-    ConnectionState, HScrollDrag, SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y,
-    TERM_ROW_HEIGHT, TermPos, TerminalContextMenu, TerminalSelection,
+    ConnectionState, HScrollDrag, SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TermPos,
+    TerminalContextMenu, TerminalSelection,
 };
 use crate::config::WorkMode;
 use crate::protocol::{DisplayMode, format_rate};
@@ -25,7 +25,7 @@ impl SerialWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let t = self.i18n();
         let ws = cx.entity().downgrade();
         let is_terminal = self.config.work_mode == WorkMode::Terminal;
@@ -244,7 +244,7 @@ impl SerialWorkspace {
     }
 
     pub(super) fn render_search_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let total = self.search_match_count();
         let has_query = !self.search_query.trim().is_empty();
         let badge = if !has_query {
@@ -359,7 +359,7 @@ impl SerialWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let t = self.i18n();
         let term_focused = self.terminal_capture.focus_handle(cx).is_focused(window);
         let show_cursor = term_focused;
@@ -599,10 +599,12 @@ impl SerialWorkspace {
         let view_h = f32::from(bounds_slot.get().size.height).max(280.0);
         let view_w = f32::from(bounds_slot.get().size.width).max(160.0);
 
-        let first_row = ((vscroll_px / TERM_ROW_HEIGHT).floor() as usize).min(line_count - 1);
-        let visible_rows = (view_h / TERM_ROW_HEIGHT).ceil() as usize + 2;
+        let font_sz = self.term_font_size_px();
+        let row_h = self.term_row_height_px();
+        let first_row = ((vscroll_px / row_h).floor() as usize).min(line_count - 1);
+        let visible_rows = (view_h / row_h).ceil() as usize + 2;
         let end_row = (first_row + visible_rows).min(line_count);
-        let sub_offset_y = -(vscroll_px - first_row as f32 * TERM_ROW_HEIGHT);
+        let sub_offset_y = -(vscroll_px - first_row as f32 * row_h);
 
         let sel_range = self.terminal_selection.and_then(|s| {
             if s.pane == pane && !s.is_empty() {
@@ -766,12 +768,12 @@ impl SerialWorkspace {
                         ix,
                     ))
                     .w_full()
-                    .h(px(TERM_ROW_HEIGHT))
+                    .h(px(row_h))
                     .px(px(TERM_PAD_X))
                     .flex()
                     .items_center()
                     .font_family(platform_mono_font())
-                    .text_size(px(12.))
+                    .text_size(px(font_sz))
                     .text_color(text_color)
                     .overflow_hidden()
                     .child(row_content),
@@ -932,7 +934,7 @@ impl SerialWorkspace {
             .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, _, cx| {
                 let (mut dx, mut dy) = match ev.delta {
                     ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
-                    ScrollDelta::Lines(pt) => (pt.x * 24.0, pt.y * TERM_ROW_HEIGHT * 2.0),
+                    ScrollDelta::Lines(pt) => (pt.x * 24.0, pt.y * row_h * 2.0),
                 };
                 // Shift + vertical mouse wheel scrolls horizontally on mice without horizontal tilt
                 if ev.modifiers.shift && dx.abs() < 0.01 && dy.abs() > 0.01 {
@@ -982,7 +984,7 @@ impl SerialWorkspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let t = self.i18n();
         let has_selection = self.selected_terminal_text().is_some();
         let has_clipboard = cx

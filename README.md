@@ -20,7 +20,7 @@ It organizes serial & display configuration on the **left**, an interactive **VT
 
 ## Highlights
 
-* **Three-Column Resizable Workbench (`gpui-component`)** — Cleanly partitioned into draggable **Left Serial & Display Config**, **Center Terminal + Manual Composer**, and **Right Quick-Send Presets** panels. Built on `gpui-component` (`Input`, `Resizable`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with a calm Daylight default theme, selectable **Nord** & **One Dark** dark palettes, **customizable keyboard shortcuts** in **Settings** (`Cmd/Ctrl-,`), and instant **Light / Dark** & **Chinese / English (`中文` / `EN`)** runtime switching.
+* **Three-Column Resizable Workbench (`gpui-component`)** — Cleanly partitioned into draggable **Left Serial & Display Config**, **Center Terminal + Manual Composer**, and **Right Quick-Send Presets** panels. Built on `gpui-component` (`Input`, `Resizable`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with automatic **Follow System** language (`中文` / `EN`) and Light/Dark appearance detection, **Default**, **Nord**, & **One Dark** Light palettes, **Nord** & **One Dark** Dark palettes, adjustable **terminal font size** (`Cmd/Ctrl +/-/0`), remembered window dimensions, **customizable keyboard shortcuts** & **About** tab in **Settings** (`Cmd/Ctrl-,`).
 * **Interactive Terminal + Synchronized TTY|HEX Split + Multi-Line Composer** — Opens directly in **Terminal Mode** (live keystrokes, `\r` carriage-return overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys, drag-to-select characters + right-click **Copy / Paste / Select All / Clear** menu, or switch to **`TTY+HEX`** side-by-side split view with a draggable divider, horizontal scrolling, and strict 1-to-1 line-to-HEX alignment), paired with an auto-growing manual input panel (`Enter` to send, `Shift+Enter` for newline, customizable in Settings) and one-click **`+ Add Preset`** (`Cmd-B` / `Ctrl-B`).
 * **Per-Preset Manual & Periodic Auto-Send** — Every quick-send preset card in the right column supports in-place editing and can run in **Manual** one-shot mode (`Send`) or **Periodic Timer** mode (`10 ms` – `3600 s`, `Start` / `Stop`), allowing multiple independent periodic polling or heartbeat timers concurrently.
 * **Multi-Encoding Engine** — First-class RX decoding and TX encoding across 10 character sets: `UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, and `UTF-16BE`.
@@ -169,7 +169,8 @@ The selected encoding applies symmetrically to **incoming RX decoding**, **outgo
 | :--- | :--- | :--- |
 | `Enter` | `Enter` | Transmit manual input payload (or send EOL in Terminal) |
 | `Shift-Enter` | `Shift-Enter` | Insert newline in the bottom manual input box |
-| `Cmd-,` | `Ctrl-,` | Open Settings (Themes, Nord / One Dark, Shortcuts) |
+| `Cmd-,` | `Ctrl-,` | Open Settings (Follow System, Light/Dark Palettes, Font Size, Shortcuts, About) |
+| `Cmd-=` / `Cmd--` / `Cmd-0` | `Ctrl-=` / `Ctrl--` / `Ctrl-0` | Increase / decrease / reset terminal font size (`10`–`18 px`) |
 | `Cmd-D` | `Ctrl-D` | Open or close the serial port |
 | `Cmd-B` | `Ctrl-B` | Save current manual input payload to Right Quick-Send Presets |
 | `Cmd-T` | `Ctrl-T` | Switch between Terminal Mode and Framed Log Mode |

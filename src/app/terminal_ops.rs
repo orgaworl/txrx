@@ -1,18 +1,26 @@
 //! Interactive terminal viewport scroll math, mouse selection, clipboard ops, and keyword search.
 
-use super::{
-    SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TERM_ROW_HEIGHT, TermPos,
-    TerminalSelection,
-};
+use super::{SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TermPos, TerminalSelection};
 use crate::config::WorkMode;
 use crate::protocol::DisplayMode;
 use crate::terminal::visual_col_to_char_idx;
 use gpui::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
 
 impl SerialWorkspace {
+    #[inline]
+    pub(super) fn term_font_size_px(&self) -> f32 {
+        self.config.terminal_font_size.clamp(10, 18) as f32
+    }
+
+    #[inline]
+    pub(super) fn term_row_height_px(&self) -> f32 {
+        self.term_font_size_px() + 8.0
+    }
+
     pub(super) fn terminal_max_vscroll(&self) -> f32 {
         let count = self.terminal_screen.total_lines(true).max(1) as f32;
-        let content_h = count * TERM_ROW_HEIGHT + TERM_PAD_Y * 2.0 + 14.0;
+        let row_h = self.term_row_height_px();
+        let content_h = count * row_h + TERM_PAD_Y * 2.0 + 14.0;
         let active_bounds = if self.config.display_mode == DisplayMode::Hex {
             self.hex_pane_bounds.get()
         } else {
@@ -132,7 +140,7 @@ impl SerialWorkspace {
                 self.tty_pane_bounds.get()
             };
             let view_h = f32::from(active_bounds.size.height).max(200.0);
-            let target_y = (hit.row as f32 * TERM_ROW_HEIGHT - view_h * 0.35)
+            let target_y = (hit.row as f32 * self.term_row_height_px() - view_h * 0.35)
                 .clamp(0.0, self.terminal_max_vscroll());
             self.term_vscroll_px = target_y;
 
@@ -165,7 +173,7 @@ impl SerialWorkspace {
         };
         let line_count = self.terminal_screen.total_lines(true).max(1);
         let rel_y = (f32::from(pos.y - bounds.top()) - TERM_PAD_Y + self.term_vscroll_px).max(0.0);
-        let row = ((rel_y / TERM_ROW_HEIGHT).floor() as usize).min(line_count - 1);
+        let row = ((rel_y / self.term_row_height_px()).floor() as usize).min(line_count - 1);
 
         let rel_x = (f32::from(pos.x - bounds.left()) - TERM_PAD_X + hscroll).max(0.0);
         let target_col = rel_x / self.term_char_width_px.max(4.0);

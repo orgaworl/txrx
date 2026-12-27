@@ -1,8 +1,8 @@
-//! Daylight-first (Steel Blue), Nord Dark, and One Dark theme integration with `gpui-component`.
+//! Default Daylight, Nord Light/Dark, and One Dark Light/Dark theme integration with `gpui-component`.
 
-use crate::config::{DarkThemePreset, ThemeMode};
+use crate::config::{DarkThemePreset, LightThemePreset, ThemeMode};
 use crate::i18n::UiLang;
-use gpui::{App, Hsla, Window, px, rgb, rgba};
+use gpui::{App, Hsla, Window, WindowAppearance, px, rgb, rgba};
 use gpui_component::button::ButtonCustomVariant;
 use gpui_component::{ActiveTheme, Theme, ThemeMode as ComponentThemeMode};
 
@@ -17,26 +17,47 @@ pub fn platform_mono_font() -> &'static str {
     }
 }
 
+/// Resolves whether the UI should render in Dark mode given [`ThemeMode`] and OS [`WindowAppearance`].
+pub fn resolve_is_dark(mode: ThemeMode, appearance: WindowAppearance) -> bool {
+    match mode {
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+        ThemeMode::System => matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+    }
+}
+
 /// Synchronizes `gpui-component`'s global theme and locale with `WorkspaceConfig`.
 ///
-/// - Light mode: Crisp Daylight Steel Blue (`#2F6FED`).
-/// - Dark mode: Official **Nord** (Polar Night + Frost) or **One Dark** (Atom/Zed One Dark),
-///   configurable from Settings.
+/// - Light mode: **Default** (Daylight Steel Blue `#2F6FED`), **Nord Light** (Snow Storm),
+///   or **One Dark Light** (Atom One Light).
+/// - Dark mode: **Nord** (Polar Night + Frost) or **One Dark** (Atom / Zed One Dark Pro).
+/// - `ThemeMode::System` automatically follows the live OS Light/Dark appearance.
 pub fn sync_component_theme_and_locale(
     mode: ThemeMode,
+    light_preset: LightThemePreset,
     dark_preset: DarkThemePreset,
     lang: UiLang,
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
-    gpui_component::set_locale(match lang {
+    gpui_component::set_locale(match lang.resolved() {
         UiLang::Zh => "zh-CN",
-        UiLang::En => "en",
+        UiLang::En | UiLang::System => "en",
     });
 
-    let comp_mode = match mode {
-        ThemeMode::Light => ComponentThemeMode::Light,
-        ThemeMode::Dark => ComponentThemeMode::Dark,
+    let os_appearance = window
+        .as_ref()
+        .map(|w| w.appearance())
+        .unwrap_or(WindowAppearance::Light);
+    let is_dark = resolve_is_dark(mode, os_appearance);
+
+    let comp_mode = if is_dark {
+        ComponentThemeMode::Dark
+    } else {
+        ComponentThemeMode::Light
     };
     Theme::change(comp_mode, window, cx);
 
@@ -44,39 +65,115 @@ pub fn sync_component_theme_and_locale(
     theme.shadow = false;
     theme.radius = px(5.0);
 
-    match mode {
-        ThemeMode::Light => {
-            theme.background = rgb(0xFFFFFF).into();
-            theme.foreground = rgb(0x1F2937).into();
-            theme.muted_foreground = rgb(0x64748B).into();
-            theme.title_bar = rgb(0xF5F7FA).into();
-            theme.secondary = rgb(0xF8F9FB).into();
-            theme.secondary_hover = rgb(0xEDF1F7).into();
-            theme.secondary_active = rgb(0xE2E8F0).into();
-            theme.tab_bar = rgb(0xE6EAF2).into();
-            theme.tab_active = rgb(0xFFFFFF).into();
-            theme.tab_active_foreground = rgb(0x1E293B).into();
-            theme.border = rgb(0xE0E5EE).into();
-            theme.input = rgb(0xD2D8E4).into();
-            theme.popover = rgb(0xFFFFFF).into();
-            theme.popover_foreground = rgb(0x1F2937).into();
+    if !is_dark {
+        match light_preset {
+            // Default crisp Daylight Steel Blue palette
+            LightThemePreset::Default => {
+                theme.background = rgb(0xFFFFFF).into();
+                theme.foreground = rgb(0x1F2937).into();
+                theme.muted_foreground = rgb(0x64748B).into();
+                theme.title_bar = rgb(0xF5F7FA).into();
+                theme.secondary = rgb(0xF8F9FB).into();
+                theme.secondary_hover = rgb(0xEDF1F7).into();
+                theme.secondary_active = rgb(0xE2E8F0).into();
+                theme.tab_bar = rgb(0xE6EAF2).into();
+                theme.tab_active = rgb(0xFFFFFF).into();
+                theme.tab_active_foreground = rgb(0x1E293B).into();
+                theme.border = rgb(0xE0E5EE).into();
+                theme.input = rgb(0xD2D8E4).into();
+                theme.popover = rgb(0xFFFFFF).into();
+                theme.popover_foreground = rgb(0x1F2937).into();
+                theme.list_hover = rgb(0xF1F5F9).into();
 
-            // Refined engineering Steel Blue primary accent
-            theme.primary = rgb(0x2F6FED).into();
-            theme.primary_hover = rgb(0x255CE0).into();
-            theme.primary_active = rgb(0x1E4ED8).into();
-            theme.primary_foreground = rgb(0xFFFFFF).into();
-            theme.accent = rgb(0xEEF4FF).into();
-            theme.accent_foreground = rgb(0x1D4ED8).into();
-            theme.ring = rgba(0x2F6FED66).into();
-            theme.caret = rgb(0x2F6FED).into();
-            theme.progress_bar = rgb(0x2F6FED).into();
-            theme.drag_border = rgb(0x2F6FED).into();
-            theme.switch = rgb(0xCBD2DF).into();
-            theme.switch_thumb = rgb(0xFFFFFF).into();
-            theme.selection = rgba(0x2F6FED28).into();
+                theme.primary = rgb(0x2F6FED).into();
+                theme.primary_hover = rgb(0x255CE0).into();
+                theme.primary_active = rgb(0x1E4ED8).into();
+                theme.primary_foreground = rgb(0xFFFFFF).into();
+                theme.accent = rgb(0xEEF4FF).into();
+                theme.accent_foreground = rgb(0x1D4ED8).into();
+                theme.ring = rgba(0x2F6FED66).into();
+                theme.caret = rgb(0x2F6FED).into();
+                theme.progress_bar = rgb(0x2F6FED).into();
+                theme.drag_border = rgb(0x2F6FED).into();
+                theme.switch = rgb(0xCBD2DF).into();
+                theme.switch_thumb = rgb(0xFFFFFF).into();
+                theme.selection = rgba(0x2F6FED28).into();
+            }
+            // Official Nord Snow Storm Light palette (nord6/nord5/nord4 + nord0 ink + nord10 Frost)
+            LightThemePreset::Nord => {
+                theme.background = rgb(0xF7F9FC).into();
+                theme.foreground = rgb(0x2E3440).into(); // nord0
+                theme.muted_foreground = rgb(0x4C566A).into(); // nord3
+                theme.title_bar = rgb(0xE5E9F0).into(); // nord5
+                theme.secondary = rgb(0xECEFF4).into(); // nord6
+                theme.secondary_hover = rgb(0xE2E7F0).into();
+                theme.secondary_active = rgb(0xD8DEE9).into(); // nord4
+                theme.tab_bar = rgb(0xE5E9F0).into();
+                theme.tab_active = rgb(0xF7F9FC).into();
+                theme.tab_active_foreground = rgb(0x2E3440).into();
+                theme.border = rgb(0xD5DCE8).into();
+                theme.input = rgb(0xC5CEDE).into();
+                theme.popover = rgb(0xF7F9FC).into();
+                theme.popover_foreground = rgb(0x2E3440).into();
+                theme.list_hover = rgb(0xE5E9F0).into();
+
+                theme.primary = rgb(0x5E81AC).into(); // nord10
+                theme.primary_hover = rgb(0x4F719B).into();
+                theme.primary_active = rgb(0x436289).into();
+                theme.primary_foreground = rgb(0xECEFF4).into();
+                theme.accent = rgb(0xE2EAF4).into();
+                theme.accent_foreground = rgb(0x3B597E).into();
+                theme.ring = rgba(0x5E81AC66).into();
+                theme.caret = rgb(0x5E81AC).into();
+                theme.progress_bar = rgb(0x5E81AC).into();
+                theme.drag_border = rgb(0x5E81AC).into();
+                theme.switch = rgb(0xC4CDDC).into();
+                theme.switch_thumb = rgb(0xFFFFFF).into();
+                theme.selection = rgba(0x5E81AC28).into();
+                theme.success = rgb(0x5E8C53).into();
+                theme.warning = rgb(0xC6932E).into();
+                theme.danger = rgb(0xBF616A).into();
+                theme.danger_hover = rgb(0xA94F58).into();
+            }
+            // Official Atom / Zed One Light palette (companion daylight theme to One Dark)
+            LightThemePreset::OneDark => {
+                theme.background = rgb(0xFAFAFA).into();
+                theme.foreground = rgb(0x383A42).into();
+                theme.muted_foreground = rgb(0x696C77).into();
+                theme.title_bar = rgb(0xEFEFF1).into();
+                theme.secondary = rgb(0xF3F3F5).into();
+                theme.secondary_hover = rgb(0xE8E8EC).into();
+                theme.secondary_active = rgb(0xDFDFE4).into();
+                theme.tab_bar = rgb(0xEAEAED).into();
+                theme.tab_active = rgb(0xFAFAFA).into();
+                theme.tab_active_foreground = rgb(0x383A42).into();
+                theme.border = rgb(0xDCDCE0).into();
+                theme.input = rgb(0xCCCCD2).into();
+                theme.popover = rgb(0xFAFAFA).into();
+                theme.popover_foreground = rgb(0x383A42).into();
+                theme.list_hover = rgb(0xEAEAEF).into();
+
+                theme.primary = rgb(0x4078F2).into();
+                theme.primary_hover = rgb(0x3268DF).into();
+                theme.primary_active = rgb(0x285AC9).into();
+                theme.primary_foreground = rgb(0xFFFFFF).into();
+                theme.accent = rgb(0xE8EFFD).into();
+                theme.accent_foreground = rgb(0x2C5CC5).into();
+                theme.ring = rgba(0x4078F266).into();
+                theme.caret = rgb(0x4078F2).into();
+                theme.progress_bar = rgb(0x4078F2).into();
+                theme.drag_border = rgb(0x4078F2).into();
+                theme.switch = rgb(0xC8C9D0).into();
+                theme.switch_thumb = rgb(0xFFFFFF).into();
+                theme.selection = rgba(0x4078F228).into();
+                theme.success = rgb(0x50A14F).into();
+                theme.warning = rgb(0xC18401).into();
+                theme.danger = rgb(0xE45649).into();
+                theme.danger_hover = rgb(0xCE4336).into();
+            }
         }
-        ThemeMode::Dark => match dark_preset {
+    } else {
+        match dark_preset {
             // Official Arctic Nord palette (Polar Night + Snow Storm + Frost + Aurora)
             DarkThemePreset::Nord => {
                 theme.background = rgb(0x2E3440).into(); // nord0
@@ -151,7 +248,7 @@ pub fn sync_component_theme_and_locale(
                 theme.danger = rgb(0xE06C75).into();
                 theme.danger_hover = rgb(0xE87A82).into();
             }
-        },
+        }
     }
 }
 
@@ -159,6 +256,7 @@ pub fn sync_component_theme_and_locale(
 #[derive(Debug, Clone, Copy)]
 pub struct SerialPalette {
     pub is_dark: bool,
+    pub light_preset: LightThemePreset,
     pub dark_preset: DarkThemePreset,
     pub bg_app: Hsla,
     pub bg_header: Hsla,
@@ -180,11 +278,15 @@ pub struct SerialPalette {
 }
 
 impl SerialPalette {
-    pub fn from_cx(cx: &App, dark_preset: DarkThemePreset) -> Self {
+    pub fn from_cx(cx: &App, light_preset: LightThemePreset, dark_preset: DarkThemePreset) -> Self {
         let t = cx.theme();
         let is_dark = t.is_dark();
         let (rx, tx) = if !is_dark {
-            (rgb(0x059669).into(), rgb(0x2563EB).into())
+            match light_preset {
+                LightThemePreset::Default => (rgb(0x059669).into(), rgb(0x2563EB).into()),
+                LightThemePreset::Nord => (rgb(0x4F7D46).into(), rgb(0x466D9B).into()),
+                LightThemePreset::OneDark => (rgb(0x50A14F).into(), rgb(0x4078F2).into()),
+            }
         } else {
             match dark_preset {
                 DarkThemePreset::Nord => (rgb(0xA3BE8C).into(), rgb(0x88C0D0).into()),
@@ -194,16 +296,13 @@ impl SerialPalette {
 
         Self {
             is_dark,
+            light_preset,
             dark_preset,
             bg_app: t.background,
             bg_header: t.title_bar,
             bg_panel: t.secondary,
             bg_hover: t.list_hover,
-            bg_selected: if is_dark {
-                t.selection
-            } else {
-                rgba(0x2F6FED18).into()
-            },
+            bg_selected: t.selection,
             border: t.border,
             ring: t.ring,
             primary: t.primary,
@@ -223,13 +322,26 @@ impl SerialPalette {
     /// Manual/Timer, Terminal/Framed, Text/HEX) so primary CTAs (`Open Port`, `Send`) stand out.
     pub fn soft_toggle_variant(&self, cx: &App) -> ButtonCustomVariant {
         if !self.is_dark {
-            // Soft cool slate-blue tint in Daylight mode — clear active state without bright blue clutter
-            ButtonCustomVariant::new(cx)
-                .color(rgb(0xE6ECF5).into())
-                .foreground(rgb(0x233B66).into())
-                .border(rgb(0xBFCDE0).into())
-                .hover(rgb(0xDCE4F0).into())
-                .active(rgb(0xD0DCEB).into())
+            match self.light_preset {
+                LightThemePreset::Default => ButtonCustomVariant::new(cx)
+                    .color(rgb(0xE6ECF5).into())
+                    .foreground(rgb(0x233B66).into())
+                    .border(rgb(0xBFCDE0).into())
+                    .hover(rgb(0xDCE4F0).into())
+                    .active(rgb(0xD0DCEB).into()),
+                LightThemePreset::Nord => ButtonCustomVariant::new(cx)
+                    .color(rgb(0xDCE4EE).into())
+                    .foreground(rgb(0x2E3440).into())
+                    .border(rgb(0xB4C4D8).into())
+                    .hover(rgb(0xD2DCE8).into())
+                    .active(rgb(0xC8D4E3).into()),
+                LightThemePreset::OneDark => ButtonCustomVariant::new(cx)
+                    .color(rgb(0xE4EBF8).into())
+                    .foreground(rgb(0x2C509E).into())
+                    .border(rgb(0xBCCBF0).into())
+                    .hover(rgb(0xDAE4F6).into())
+                    .active(rgb(0xCEDCF3).into()),
+            }
         } else {
             match self.dark_preset {
                 DarkThemePreset::Nord => ButtonCustomVariant::new(cx)

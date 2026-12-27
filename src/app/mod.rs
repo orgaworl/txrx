@@ -28,7 +28,7 @@ mod viewport_terminal;
 pub use keybindings::*;
 pub use terminal_capture::*;
 
-use crate::config::{WorkMode, WorkspaceConfig};
+use crate::config::{ThemeMode, WorkMode, WorkspaceConfig};
 use crate::framing::{FrameAccumulator, LogBuffer, LogEntry};
 use crate::i18n::I18n;
 use crate::protocol::LineEnding;
@@ -54,7 +54,6 @@ use std::time::{Duration, Instant};
 pub(crate) const MAX_PAUSED_QUEUE: usize = 5_000;
 pub(crate) const MAX_SEND_FILE_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) const WRAP_COLUMN_WIDTH: usize = 84;
-pub(crate) const TERM_ROW_HEIGHT: f32 = 20.0;
 pub(crate) const TERM_PAD_X: f32 = 10.0;
 pub(crate) const TERM_PAD_Y: f32 = 4.0;
 pub(crate) const TERM_DEFAULT_CHAR_W: f32 = 7.22;
@@ -169,7 +168,7 @@ pub struct SerialWorkspace {
     pub term_tty_hscroll_px: f32,
     pub term_hex_hscroll_px: f32,
     term_char_width_px: f32,
-    term_char_width_measured: bool,
+    term_measured_font_size: u8,
     tty_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
     hex_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub terminal_selection: Option<TerminalSelection>,
@@ -259,10 +258,11 @@ impl SerialWorkspace {
         cx: &mut Context<Self>,
     ) -> Self {
         config.sanitize();
-        // Bind saved/default keyboard shortcuts and sync Daylight / Nord / One Dark theme + locale.
+        // Bind saved/default keyboard shortcuts and sync System/Daylight/Nord/One Dark theme + locale.
         bind_workspace_keys_with(&config.keybindings, cx);
         sync_component_theme_and_locale(
             config.theme,
+            config.light_preset,
             config.dark_preset,
             config.lang,
             Some(window),
@@ -331,6 +331,12 @@ impl SerialWorkspace {
         subscriptions.push(cx.observe(&terminal_capture, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&columns_resize_state, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&tty_hex_resize_state, |_, _, cx| cx.notify()));
+        // React live when macOS/Windows/Linux switches between Light and Dark appearance
+        subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
+            if this.config.theme == ThemeMode::System {
+                this.sync_appearance(window, cx);
+            }
+        }));
 
         subscriptions.push(
             cx.subscribe(&port_input, |this, state, ev: &InputEvent, cx| {
@@ -559,7 +565,7 @@ impl SerialWorkspace {
             term_tty_hscroll_px: 0.0,
             term_hex_hscroll_px: 0.0,
             term_char_width_px: TERM_DEFAULT_CHAR_W,
-            term_char_width_measured: false,
+            term_measured_font_size: 0,
             tty_pane_bounds: Rc::new(Cell::new(Bounds::default())),
             hex_pane_bounds: Rc::new(Cell::new(Bounds::default())),
             terminal_selection: None,
@@ -615,8 +621,9 @@ impl SerialWorkspace {
 
 impl Render for SerialWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.term_char_width_measured {
-            self.term_char_width_measured = true;
+        let cur_font_size = self.config.terminal_font_size;
+        if self.term_measured_font_size != cur_font_size {
+            self.term_measured_font_size = cur_font_size;
             let run = TextRun {
                 len: 10,
                 font: font(platform_mono_font()),
@@ -625,14 +632,25 @@ impl Render for SerialWorkspace {
                 underline: None,
                 strikethrough: None,
             };
-            let shaped =
-                window
-                    .text_system()
-                    .shape_line("MMMMMMMMMM".into(), px(12.), &[run], None);
+            let shaped = window.text_system().shape_line(
+                "MMMMMMMMMM".into(),
+                px(cur_font_size as f32),
+                &[run],
+                None,
+            );
             let measured = f32::from(shaped.width) / 10.0;
-            if (4.0..=16.0).contains(&measured) {
+            if (4.0..=24.0).contains(&measured) {
                 self.term_char_width_px = measured;
             }
+        }
+
+        // Remember window dimensions lazily when user resizes the window
+        let vp = window.viewport_size();
+        let vp_w = (f32::from(vp.width).round() as u32).clamp(820, 3840);
+        let vp_h = (f32::from(vp.height).round() as u32).clamp(480, 2160);
+        if self.config.window_width != vp_w || self.config.window_height != vp_h {
+            self.config.window_width = vp_w;
+            self.config.window_height = vp_h;
         }
 
         if self.pending_focus_terminal {
@@ -642,7 +660,7 @@ impl Render for SerialWorkspace {
             self.terminal_capture.update(cx, |_, cx| cx.notify());
         }
 
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let left_col = self.render_left_config_column(cx);
         let center_col = self.render_center_column(window, cx);
         let right_col = self.render_right_presets_column(cx);
@@ -792,6 +810,17 @@ impl Render for SerialWorkspace {
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.toggle_settings(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                let next = this.config.terminal_font_size.saturating_add(1);
+                this.set_terminal_font_size(next, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                let next = this.config.terminal_font_size.saturating_sub(1);
+                this.set_terminal_font_size(next, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+                this.set_terminal_font_size(12, cx);
             }))
             // Resizable 3-column split workbench (drag either boundary to adjust widths)
             .child(

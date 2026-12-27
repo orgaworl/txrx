@@ -12,9 +12,11 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Root, Sizable};
 use gpui_serial::app::{
     AddComposerToPresets, ClearTerminal, ConnectionState, FocusFilterInput, SerialWorkspace,
-    TermEnter, ToggleThemeMode, bind_workspace_keys,
+    TermEnter, ToggleThemeMode, ZoomIn, ZoomReset, bind_workspace_keys,
 };
-use gpui_serial::config::{DarkThemePreset, ThemeMode, WorkMode, WorkspaceConfig};
+use gpui_serial::config::{
+    DarkThemePreset, LightThemePreset, ThemeMode, WorkMode, WorkspaceConfig,
+};
 use gpui_serial::framing::{
     DEFAULT_MAX_LOG_ENTRIES, FrameAccumulator, FramingMode, LogBuffer, MAX_TOTAL_BUFFERED_BYTES,
 };
@@ -51,9 +53,14 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     });
 
     let mut cfg = WorkspaceConfig::default();
-    // Verify Light / Daylight theme and Terminal Mode are the out-of-the-box defaults!
-    assert_eq!(cfg.theme, ThemeMode::Light);
+    // Verify Follow System theme/language, Default Light palette, 12px terminal font, and Terminal Mode are out-of-the-box defaults!
+    assert_eq!(cfg.theme, ThemeMode::System);
+    assert_eq!(cfg.light_preset, LightThemePreset::Default);
+    assert_eq!(cfg.lang, UiLang::System);
+    assert!(matches!(cfg.lang.resolved(), UiLang::Zh | UiLang::En));
+    assert_eq!(cfg.terminal_font_size, 12);
     assert_eq!(cfg.work_mode, WorkMode::Terminal);
+    cfg.lang = UiLang::Zh;
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
     let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
@@ -263,6 +270,75 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         "Nord and One Dark palettes must produce distinct background themes"
     );
 
+    // Switch Light Palettes (Default / Nord / One Dark) and verify 3 distinct Light backgrounds
+    let light_nord_btn = vcx.debug_bounds("btn-light-nord").unwrap();
+    vcx.simulate_click(light_nord_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.light_preset),
+        LightThemePreset::Nord
+    );
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Light);
+    let light_nord_bg = vcx.update(|_, cx| {
+        assert!(!cx.theme().is_dark());
+        cx.theme().background
+    });
+
+    let light_onedark_btn = vcx.debug_bounds("btn-light-onedark").unwrap();
+    vcx.simulate_click(light_onedark_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.light_preset),
+        LightThemePreset::OneDark
+    );
+    let light_onedark_bg = vcx.update(|_, cx| {
+        assert!(!cx.theme().is_dark());
+        cx.theme().background
+    });
+
+    let light_def_btn = vcx.debug_bounds("btn-light-default").unwrap();
+    vcx.simulate_click(light_def_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.light_preset),
+        LightThemePreset::Default
+    );
+    let light_def_bg = vcx.update(|_, cx| cx.theme().background);
+    assert_ne!(
+        light_nord_bg, light_def_bg,
+        "Nord Light and Default Light must produce distinct backgrounds"
+    );
+    assert_ne!(
+        light_onedark_bg, light_nord_bg,
+        "One Dark Light and Nord Light must produce distinct backgrounds"
+    );
+
+    // Verify Follow System theme & language selectors plus Terminal Font Size zoom controls
+    let sys_theme_btn = vcx.debug_bounds("btn-set-system").unwrap();
+    vcx.simulate_click(sys_theme_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::System);
+
+    let sys_lang_btn = vcx.debug_bounds("btn-lang-system").unwrap();
+    vcx.simulate_click(sys_lang_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.lang), UiLang::System);
+
+    let font_inc = vcx.debug_bounds("btn-font-inc").unwrap();
+    vcx.simulate_click(font_inc.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 13);
+
+    let font_dec = vcx.debug_bounds("btn-font-dec").unwrap();
+    vcx.simulate_click(font_dec.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 12);
+
+    // Switch to About tab inside Settings modal and verify it renders cleanly
+    let about_tab = vcx.debug_bounds("tab-settings-about").unwrap();
+    vcx.simulate_click(about_tab.center(), Modifiers::none());
+    vcx.run_until_parked();
+
     // Switch to Shortcuts tab inside Settings modal, verify default Enter/Shift+Enter, record custom shortcut, then reset!
     let kb_tab = vcx.debug_bounds("tab-settings-shortcuts").unwrap();
     vcx.simulate_click(kb_tab.center(), Modifiers::none());
@@ -299,6 +375,15 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.simulate_click(done_settings.center(), Modifiers::none());
     vcx.run_until_parked();
     assert!(!ws.read_with(&vcx, |w, _| w.show_settings));
+
+    // Verify keyboard ZoomIn / ZoomReset actions on the workspace
+    ws.update_in(&mut vcx, |w, window, _| window.focus(&w.focus_handle));
+    vcx.dispatch_action(ZoomIn);
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 13);
+    vcx.dispatch_action(ZoomReset);
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 12);
 
     // Verify "+ Add Preset" sits on Row A toolbar ABOVE the bottom "Send" button
     let add_preset_b = vcx.debug_bounds("btn-add-preset").unwrap();

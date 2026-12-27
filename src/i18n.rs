@@ -1,28 +1,97 @@
-//! Bilingual (Chinese / English) runtime localization strings for the 3-column workbench UI.
+//! Bilingual (Chinese / English) runtime localization strings with automatic OS language detection.
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
-/// UI display language toggleable at runtime (`中文` / `EN`).
+/// UI display language preference (`System` auto-detects OS locale; `Zh` / `En` override explicitly).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum UiLang {
     #[default]
+    System,
     Zh,
     En,
 }
 
+/// Detects the user's preferred OS language once per process (`Zh` for Chinese locales, otherwise `En`).
+pub fn detect_system_lang() -> UiLang {
+    static DETECTED: OnceLock<UiLang> = OnceLock::new();
+    *DETECTED.get_or_init(|| {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+            if let Ok(val) = std::env::var(var) {
+                let low = val.trim().to_ascii_lowercase();
+                if low.is_empty() || low == "c" || low == "posix" {
+                    continue;
+                }
+                return if low.starts_with("zh") {
+                    UiLang::Zh
+                } else {
+                    UiLang::En
+                };
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("defaults")
+                .args(["read", "-g", "AppleLanguages"])
+                .output()
+                && out.status.success()
+            {
+                let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+                for line in text.lines() {
+                    let trimmed = line
+                        .trim()
+                        .trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    return if trimmed.starts_with("zh") {
+                        UiLang::Zh
+                    } else {
+                        UiLang::En
+                    };
+                }
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            unsafe extern "system" {
+                fn GetUserDefaultUILanguage() -> u16;
+            }
+            // Primary language ID 0x04 = LANG_CHINESE (Simplified & Traditional)
+            let lang_id = unsafe { GetUserDefaultUILanguage() };
+            if (lang_id & 0x03FF) == 0x04 {
+                return UiLang::Zh;
+            }
+        }
+
+        UiLang::En
+    })
+}
+
 impl UiLang {
-    pub fn toggle(self) -> Self {
+    /// Resolves [`UiLang::System`] into concrete [`UiLang::Zh`] or [`UiLang::En`].
+    pub fn resolved(self) -> Self {
         match self {
-            Self::Zh => Self::En,
-            Self::En => Self::Zh,
+            Self::System => detect_system_lang(),
+            Self::Zh => Self::Zh,
+            Self::En => Self::En,
         }
     }
 
-    /// Label shown on the language switch button.
+    pub fn toggle(self) -> Self {
+        match self.resolved() {
+            Self::Zh => Self::En,
+            Self::En | Self::System => Self::Zh,
+        }
+    }
+
+    /// Label shown on the quick language switch button.
     pub fn switch_label(self) -> &'static str {
-        match self {
+        match self.resolved() {
             Self::Zh => "EN",
-            Self::En => "中",
+            Self::En | Self::System => "中",
         }
     }
 }
@@ -34,15 +103,17 @@ pub struct I18n {
 }
 
 impl I18n {
-    pub const fn new(lang: UiLang) -> Self {
-        Self { lang }
+    pub fn new(lang: UiLang) -> Self {
+        Self {
+            lang: lang.resolved(),
+        }
     }
 
     #[inline]
     const fn pick(self, zh: &'static str, en: &'static str) -> &'static str {
         match self.lang {
             UiLang::Zh => zh,
-            UiLang::En => en,
+            UiLang::En | UiLang::System => en,
         }
     }
 
@@ -252,6 +323,30 @@ impl I18n {
     }
     pub fn settings_tab_shortcuts(self) -> &'static str {
         self.pick("快捷键", "Shortcuts")
+    }
+    pub fn settings_tab_about(self) -> &'static str {
+        self.pick("关于", "About")
+    }
+    pub fn font_size_label(self) -> &'static str {
+        self.pick("终端字号", "Terminal Font Size")
+    }
+    pub fn copy_config_path(self) -> &'static str {
+        self.pick("复制配置路径", "Copy Config Path")
+    }
+    pub fn about_desc(self) -> &'static str {
+        self.pick(
+            "基于 Rust + GPUI 构建的跨平台 GPU 加速串口调试工作台",
+            "Cross-platform, GPU-accelerated serial debugging workbench built with Rust & GPUI",
+        )
+    }
+    pub fn theme_system(self) -> &'static str {
+        self.pick("跟随系统", "System")
+    }
+    pub fn light_palette_label(self) -> &'static str {
+        self.pick("白天配色", "Light Palette")
+    }
+    pub fn palette_default(self) -> &'static str {
+        self.pick("默认", "Default")
     }
     pub fn shortcuts_hint(self) -> &'static str {
         self.pick(

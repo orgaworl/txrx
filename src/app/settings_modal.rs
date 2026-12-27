@@ -4,11 +4,13 @@ use super::{
     SerialWorkspace, SettingsTab, ShortcutSlot, format_keystroke_display, normalize_binding_spec,
     rebind_workspace_keys,
 };
-use crate::config::{DarkThemePreset, KeybindingsConfig, ThemeMode};
+use crate::config::{
+    DarkThemePreset, KeybindingsConfig, LightThemePreset, ThemeMode, WorkspaceConfig,
+};
 use crate::i18n::UiLang;
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
-    Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    ClipboardItem, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px, rgb, rgba,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
@@ -43,18 +45,20 @@ impl SerialWorkspace {
         cx.notify();
     }
 
-    /// Centered Settings Dialog Modal: Theme / Nord & One Dark / Language / Local Echo + Custom Keyboard Shortcuts.
+    /// Centered Settings Dialog Modal: System/Light/Dark, Light & Dark Palettes, Language, Font Size, Shortcuts & About.
     pub(super) fn render_settings_modal(
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
         let soft = p.soft_toggle_variant(cx);
         let t = self.i18n();
         let tab = self.settings_tab;
         let theme_mode = self.config.theme;
+        let light_preset = self.config.light_preset;
         let dark_preset = self.config.dark_preset;
         let lang = self.config.lang;
+        let font_sz = self.config.terminal_font_size;
         let local_echo = self.config.terminal_local_echo;
         let colorize_rx_tx = self.config.colorize_rx_tx;
         let recording = self.recording_shortcut;
@@ -63,12 +67,21 @@ impl SerialWorkspace {
             && normalize_binding_spec(&kb.tx_newline) == "shift-enter";
 
         let body = if tab == SettingsTab::Appearance {
+            let (l_c0, l_c1, l_c2) = match light_preset {
+                LightThemePreset::Default => (rgb(0xFFFFFF), rgb(0x2F6FED), rgb(0x059669)),
+                LightThemePreset::Nord => (rgb(0xECEFF4), rgb(0x5E81AC), rgb(0x5E8C53)),
+                LightThemePreset::OneDark => (rgb(0xFAFAFA), rgb(0x4078F2), rgb(0x50A14F)),
+            };
+
             v_flex()
+                .id("settings-appearance-scroll")
                 .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
                 .p_4()
                 .gap_3()
                 .text_xs()
-                // 1. Theme Mode: [Light | Dark]
+                // 1. Theme Mode: [Follow System | Light | Dark]
                 .child(
                     h_flex()
                         .justify_between()
@@ -83,6 +96,13 @@ impl SerialWorkspace {
                             ButtonGroup::new("set-theme-mode")
                                 .xsmall()
                                 .compact()
+                                .child(
+                                    Button::new("set-system")
+                                        .debug_selector(|| "btn-set-system".to_string())
+                                        .label(t.theme_system())
+                                        .when(theme_mode == ThemeMode::System, |b| b.custom(soft))
+                                        .when(theme_mode != ThemeMode::System, |b| b.outline()),
+                                )
                                 .child(
                                     Button::new("set-light")
                                         .debug_selector(|| "btn-set-light".to_string())
@@ -99,17 +119,97 @@ impl SerialWorkspace {
                                 )
                                 .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
                                     if let Some(&ix) = ixs.first() {
-                                        let mode = if ix == 1 {
-                                            ThemeMode::Dark
-                                        } else {
-                                            ThemeMode::Light
+                                        let mode = match ix {
+                                            0 => ThemeMode::System,
+                                            2 => ThemeMode::Dark,
+                                            _ => ThemeMode::Light,
                                         };
                                         this.set_theme_mode(mode, window, cx);
                                     }
                                 })),
                         ),
                 )
-                // 2. Dark Palette: [Nord | One Dark] with subtle color swatches
+                // 2. Light Palette: [Default | Nord | One Dark] with live swatch preview
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(t.light_palette_label()),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .size(px(8.))
+                                                .rounded(px(4.))
+                                                .border_1()
+                                                .border_color(p.border)
+                                                .bg(l_c0),
+                                        )
+                                        .child(div().size(px(8.)).rounded(px(4.)).bg(l_c1))
+                                        .child(div().size(px(8.)).rounded(px(4.)).bg(l_c2)),
+                                ),
+                        )
+                        .child(
+                            ButtonGroup::new("set-light-palette")
+                                .xsmall()
+                                .compact()
+                                .child(
+                                    Button::new("set-light-def")
+                                        .debug_selector(|| "btn-light-default".to_string())
+                                        .label(t.palette_default())
+                                        .when(light_preset == LightThemePreset::Default, |b| {
+                                            b.custom(soft)
+                                        })
+                                        .when(light_preset != LightThemePreset::Default, |b| {
+                                            b.outline()
+                                        }),
+                                )
+                                .child(
+                                    Button::new("set-light-nord")
+                                        .debug_selector(|| "btn-light-nord".to_string())
+                                        .label(LightThemePreset::Nord.label())
+                                        .when(light_preset == LightThemePreset::Nord, |b| {
+                                            b.custom(soft)
+                                        })
+                                        .when(light_preset != LightThemePreset::Nord, |b| {
+                                            b.outline()
+                                        }),
+                                )
+                                .child(
+                                    Button::new("set-light-onedark")
+                                        .debug_selector(|| "btn-light-onedark".to_string())
+                                        .label(LightThemePreset::OneDark.label())
+                                        .when(light_preset == LightThemePreset::OneDark, |b| {
+                                            b.custom(soft)
+                                        })
+                                        .when(light_preset != LightThemePreset::OneDark, |b| {
+                                            b.outline()
+                                        }),
+                                )
+                                .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
+                                    if let Some(&ix) = ixs.first() {
+                                        let preset = match ix {
+                                            1 => LightThemePreset::Nord,
+                                            2 => LightThemePreset::OneDark,
+                                            _ => LightThemePreset::Default,
+                                        };
+                                        this.set_light_preset(preset, window, cx);
+                                    }
+                                })),
+                        ),
+                )
+                // 3. Dark Palette: [Nord | One Dark] with subtle color swatches
                 .child(
                     h_flex()
                         .justify_between()
@@ -189,7 +289,7 @@ impl SerialWorkspace {
                                 })),
                         ),
                 )
-                // 3. Language: [中文 | EN]
+                // 4. Language: [Follow System | 中文 | EN]
                 .child(
                     h_flex()
                         .justify_between()
@@ -205,6 +305,13 @@ impl SerialWorkspace {
                                 .xsmall()
                                 .compact()
                                 .child(
+                                    Button::new("set-lang-sys")
+                                        .debug_selector(|| "btn-lang-system".to_string())
+                                        .label(t.theme_system())
+                                        .when(lang == UiLang::System, |b| b.custom(soft))
+                                        .when(lang != UiLang::System, |b| b.outline()),
+                                )
+                                .child(
                                     Button::new("set-zh")
                                         .label("中文")
                                         .when(lang == UiLang::Zh, |b| b.custom(soft))
@@ -218,10 +325,68 @@ impl SerialWorkspace {
                                 )
                                 .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
                                     if let Some(&ix) = ixs.first() {
-                                        let next = if ix == 1 { UiLang::En } else { UiLang::Zh };
+                                        let next = match ix {
+                                            0 => UiLang::System,
+                                            2 => UiLang::En,
+                                            _ => UiLang::Zh,
+                                        };
                                         this.set_language(next, window, cx);
                                     }
                                 })),
+                        ),
+                )
+                // 5. Terminal Font Size (10..18 px, also Ctrl/Cmd +/-/0)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .text_color(p.text_primary)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(t.font_size_label()),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    Button::new("btn-font-dec")
+                                        .debug_selector(|| "btn-font-dec".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .outline()
+                                        .label("-")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let next =
+                                                this.config.terminal_font_size.saturating_sub(1);
+                                            this.set_terminal_font_size(next, cx);
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(42.))
+                                        .text_center()
+                                        .font_family(platform_mono_font())
+                                        .text_color(p.text_primary)
+                                        .child(format!("{font_sz} px")),
+                                )
+                                .child(
+                                    Button::new("btn-font-inc")
+                                        .debug_selector(|| "btn-font-inc".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .outline()
+                                        .label("+")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let next =
+                                                this.config.terminal_font_size.saturating_add(1);
+                                            this.set_terminal_font_size(next, cx);
+                                        })),
+                                ),
                         ),
                 )
                 // 4. Terminal Local Echo Switch
@@ -299,6 +464,89 @@ impl SerialWorkspace {
                         ),
                 )
                 .into_any_element()
+        } else if tab == SettingsTab::About {
+            let cfg_path = WorkspaceConfig::default_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "N/A".to_string());
+            let cfg_path_copy = cfg_path.clone();
+
+            v_flex()
+                .flex_1()
+                .p_4()
+                .gap_3()
+                .text_xs()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(p.text_primary)
+                                        .child("GPUI Serial"),
+                                )
+                                .child(
+                                    div()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(p.bg_panel)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .font_family(platform_mono_font())
+                                        .text_size(px(10.5))
+                                        .text_color(p.text_secondary)
+                                        .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                                ),
+                        )
+                        .child(div().text_color(p.text_secondary).child(t.about_desc())),
+                )
+                .child(
+                    v_flex()
+                        .p_2p5()
+                        .gap_1p5()
+                        .rounded(px(6.))
+                        .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .font_family(platform_mono_font())
+                                .text_size(px(11.))
+                                .text_color(p.text_secondary)
+                                .child("Rust 2024 · GPUI · gpui-component · MIT License"),
+                        )
+                        .child(
+                            div()
+                                .font_family(platform_mono_font())
+                                .text_size(px(10.5))
+                                .text_color(p.text_muted)
+                                .truncate()
+                                .child(cfg_path),
+                        ),
+                )
+                .child(
+                    h_flex().gap_2().child(
+                        Button::new("btn-copy-cfg-path")
+                            .xsmall()
+                            .compact()
+                            .outline()
+                            .icon(IconName::Copy)
+                            .label(t.copy_config_path())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    cfg_path_copy.clone(),
+                                ));
+                                this.set_status("Config path copied.", false);
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .into_any_element()
         } else {
             let mut rows = v_flex()
                 .id("settings-shortcuts-scroll")
@@ -333,7 +581,7 @@ impl SerialWorkspace {
                                 .compact()
                                 .child(
                                     Button::new("kb-preset-enter")
-                                        .label(if lang == UiLang::Zh {
+                                        .label(if lang.resolved() == UiLang::Zh {
                                             "Enter 发送 · Shift+Enter 换行"
                                         } else {
                                             "Enter Send · Shift+Enter Newline"
@@ -343,7 +591,7 @@ impl SerialWorkspace {
                                 )
                                 .child(
                                     Button::new("kb-preset-mod-enter")
-                                        .label(if lang == UiLang::Zh {
+                                        .label(if lang.resolved() == UiLang::Zh {
                                             "⌘/Ctrl+Enter 发送 · Enter 换行"
                                         } else {
                                             "Mod+Enter Send · Enter Newline"
@@ -451,8 +699,8 @@ impl SerialWorkspace {
                 v_flex()
                     .id("settings-overlay")
                     .debug_selector(|| "settings-overlay".to_string())
-                    .w(px(500.))
-                    .max_h(px(450.))
+                    .w(px(520.))
+                    .max_h(px(470.))
                     .rounded(px(8.))
                     .bg(p.bg_app)
                     .border_1()
@@ -521,13 +769,26 @@ impl SerialWorkspace {
                                                         b.outline()
                                                     }),
                                             )
+                                            .child(
+                                                Button::new("tab-about")
+                                                    .debug_selector(|| {
+                                                        "tab-settings-about".to_string()
+                                                    })
+                                                    .label(t.settings_tab_about())
+                                                    .when(tab == SettingsTab::About, |b| {
+                                                        b.custom(soft)
+                                                    })
+                                                    .when(tab != SettingsTab::About, |b| {
+                                                        b.outline()
+                                                    }),
+                                            )
                                             .on_click(cx.listener(
                                                 |this, ixs: &Vec<usize>, _, cx| {
                                                     if let Some(&ix) = ixs.first() {
-                                                        this.settings_tab = if ix == 1 {
-                                                            SettingsTab::Shortcuts
-                                                        } else {
-                                                            SettingsTab::Appearance
+                                                        this.settings_tab = match ix {
+                                                            1 => SettingsTab::Shortcuts,
+                                                            2 => SettingsTab::About,
+                                                            _ => SettingsTab::Appearance,
                                                         };
                                                         this.recording_shortcut = None;
                                                         cx.notify();
