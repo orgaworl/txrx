@@ -344,7 +344,7 @@ impl Default for WorkspaceConfig {
             work_mode: WorkMode::Terminal,
             encoding: CharEncoding::Utf8,
             lang: UiLang::Zh,
-            terminal_local_echo: false,
+            terminal_local_echo: true,
             display_mode: DisplayMode::Ascii,
             framing_mode: FramingMode::default(),
             show_timestamps: true,

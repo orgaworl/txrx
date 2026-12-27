@@ -35,6 +35,7 @@ use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::progress::Progress;
+use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{
@@ -141,6 +142,7 @@ pub enum TerminalInputEvent {
 pub struct TerminalInputCapture {
     focus_handle: FocusHandle,
     marked_text: String,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<TerminalInputEvent> for TerminalInputCapture {}
@@ -152,10 +154,18 @@ impl Focusable for TerminalInputCapture {
 }
 
 impl TerminalInputCapture {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle().tab_stop(true);
+        // Critical: notify on focus/blur so GPUI repaints TerminalInputHook and registers
+        // `window.handle_input(&focus_handle, ...)` with macOS/Linux/Windows text input immediately.
+        let _subscriptions = vec![
+            cx.on_focus(&focus_handle, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&focus_handle, window, |_, _, cx| cx.notify()),
+        ];
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             marked_text: String::new(),
+            _subscriptions,
         }
     }
 }
@@ -420,6 +430,8 @@ pub struct SerialWorkspace {
     pub terminal_screen: TerminalScreen,
     pub terminal_scroll: UniformListScrollHandle,
     pub terminal_capture: Entity<TerminalInputCapture>,
+    pub columns_resize_state: Entity<ResizableState>,
+    pending_focus_terminal: bool,
 
     // Live throughput meters
     last_rate_sample: Instant,
@@ -542,9 +554,12 @@ impl SerialWorkspace {
                 .placeholder("ms")
                 .default_value("1000")
         });
-        let terminal_capture = cx.new(TerminalInputCapture::new);
+        let terminal_capture = cx.new(|cx| TerminalInputCapture::new(window, cx));
+        let columns_resize_state = cx.new(|_| ResizableState::default());
 
         let mut subscriptions = Vec::new();
+        subscriptions.push(cx.observe(&terminal_capture, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&columns_resize_state, |_, _, cx| cx.notify()));
 
         subscriptions.push(
             cx.subscribe(&port_input, |this, state, ev: &InputEvent, cx| {
@@ -757,6 +772,8 @@ impl SerialWorkspace {
             terminal_screen: TerminalScreen::default(),
             terminal_scroll: UniformListScrollHandle::new(),
             terminal_capture,
+            columns_resize_state,
+            pending_focus_terminal: false,
             last_rate_sample: Instant::now(),
             last_rx_bytes_sample: 0,
             last_tx_bytes_sample: 0,
@@ -917,10 +934,17 @@ impl SerialWorkspace {
             self.persist_config();
         }
         if mode == WorkMode::Terminal {
-            window.focus(&self.terminal_capture.focus_handle(cx));
+            self.focus_terminal(window, cx);
         } else {
             self.tx_input.update(cx, |i, cx| i.focus(window, cx));
         }
+        cx.notify();
+    }
+
+    pub fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.terminal_capture.focus_handle(cx);
+        window.focus(&handle);
+        self.terminal_capture.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -936,7 +960,8 @@ impl SerialWorkspace {
 
     pub fn send_terminal_live_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if !self.connection.is_open() {
-            self.set_status("Port closed.", true);
+            let msg = self.i18n().port_closed_hint().to_string();
+            self.set_status(msg, true);
             cx.notify();
             return;
         }
@@ -955,7 +980,13 @@ impl SerialWorkspace {
     }
 
     pub fn send_terminal_raw_bytes(&mut self, raw: &[u8], cx: &mut Context<Self>) {
-        if !self.connection.is_open() || raw.is_empty() {
+        if raw.is_empty() {
+            return;
+        }
+        if !self.connection.is_open() {
+            let msg = self.i18n().port_closed_hint().to_string();
+            self.set_status(msg, true);
+            cx.notify();
             return;
         }
         if let Some(session) = &self.session {
@@ -1083,6 +1114,9 @@ impl SerialWorkspace {
                 self.connection = ConnectionState::Connected;
                 self.dtr_level = dtr;
                 self.rts_level = rts;
+                if self.config.work_mode == WorkMode::Terminal {
+                    self.pending_focus_terminal = true;
+                }
                 let msg = format!(
                     "Connected to {} ({})",
                     port_name,
@@ -2092,12 +2126,8 @@ impl SerialWorkspace {
         v_flex()
             .id("col-left-config")
             .debug_selector(|| "col-left-config".to_string())
-            .w(px(216.))
-            .flex_shrink_0()
-            .h_full()
+            .size_full()
             .bg(p.bg_panel)
-            .border_r_1()
-            .border_color(p.border)
             // Column Header (32px)
             .child(
                 h_flex()
@@ -2497,6 +2527,7 @@ impl SerialWorkspace {
                             )
                             .child(
                                 h_flex()
+                                    .flex_wrap()
                                     .justify_between()
                                     .gap_1()
                                     .child(
@@ -2529,6 +2560,7 @@ impl SerialWorkspace {
                                     ))
                                     .child(
                                         Button::new("btn-send-break")
+                                            .debug_selector(|| "btn-send-break".to_string())
                                             .xsmall()
                                             .compact()
                                             .outline()
@@ -2797,9 +2829,8 @@ impl SerialWorkspace {
         v_flex()
             .id("col-center-terminal")
             .debug_selector(|| "col-center-terminal".to_string())
-            .flex_1()
+            .size_full()
             .min_w_0()
-            .h_full()
             .bg(p.bg_app)
             // 1. Slim Center Header Bar (32px): Status, Counters, Filter, Pause, Save, Clear
             .child(
@@ -2965,27 +2996,50 @@ impl SerialWorkspace {
             .child(manual_panel)
     }
 
-    fn render_main_viewport(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_main_viewport(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         if self.config.work_mode == WorkMode::Terminal
             && self.config.display_mode != DisplayMode::Hex
         {
-            return self.render_interactive_terminal_viewport(window, cx);
+            return self
+                .render_interactive_terminal_viewport(window, cx)
+                .into_any_element();
         }
-        self.render_framed_log_viewport(cx)
+        self.render_framed_log_viewport(cx).into_any_element()
     }
 
     fn render_interactive_terminal_viewport(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> gpui::Stateful<gpui::Div> {
         let p = SerialPalette::from_cx(cx);
         let t = self.i18n();
         let term_focused = self.terminal_capture.focus_handle(cx).is_focused(window);
-        let show_cursor = self.connection.is_open() && term_focused;
+        let show_cursor = term_focused;
+        let border_col = if term_focused {
+            p.ring
+        } else {
+            gpui::transparent_black()
+        };
+
+        let header_hint = if self.connection.is_open() {
+            if term_focused {
+                t.terminal_focused_badge()
+            } else {
+                t.terminal_click_to_type()
+            }
+        } else {
+            t.empty_offline()
+        };
 
         if self.terminal_screen.is_empty() && !self.connection.is_open() {
             return div()
+                .id("terminal-viewport")
+                .debug_selector(|| "terminal-viewport".to_string())
                 .flex_1()
                 .min_h_0()
                 .px_4()
@@ -2993,20 +3047,25 @@ impl SerialWorkspace {
                 .items_center()
                 .justify_center()
                 .bg(p.bg_app)
+                .border_1()
+                .border_color(border_col)
                 .text_size(px(12.))
                 .text_color(p.text_muted)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
-                        window.focus(&this.terminal_capture.focus_handle(cx));
+                        this.focus_terminal(window, cx);
+                        cx.stop_propagation();
                     }),
                 )
                 .child(self.terminal_capture.clone())
-                .child(t.empty_offline());
+                .child(header_hint);
         }
 
         if self.terminal_screen.is_empty() && self.connection.is_open() && !term_focused {
             return div()
+                .id("terminal-viewport")
+                .debug_selector(|| "terminal-viewport".to_string())
                 .flex_1()
                 .min_h_0()
                 .px_4()
@@ -3014,14 +3073,16 @@ impl SerialWorkspace {
                 .items_center()
                 .justify_center()
                 .bg(p.bg_app)
+                .border_1()
+                .border_color(border_col)
                 .text_size(px(12.))
                 .text_color(p.text_muted)
-                .cursor_pointer()
+                .cursor_text()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
-                        window.focus(&this.terminal_capture.focus_handle(cx));
-                        cx.notify();
+                        this.focus_terminal(window, cx);
+                        cx.stop_propagation();
                     }),
                 )
                 .child(self.terminal_capture.clone())
@@ -3031,17 +3092,23 @@ impl SerialWorkspace {
         let line_count = self.terminal_screen.total_lines(true).max(1);
 
         div()
+            .id("terminal-viewport")
+            .debug_selector(|| "terminal-viewport".to_string())
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .bg(p.bg_app)
+            .border_1()
+            .border_color(border_col)
             .py_1()
+            .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    window.focus(&this.terminal_capture.focus_handle(cx));
-                    cx.notify();
+                    this.focus_terminal(window, cx);
+                    cx.stop_propagation();
                 }),
             )
             .child(self.terminal_capture.clone())
@@ -3075,6 +3142,29 @@ impl SerialWorkspace {
                 .track_scroll(self.terminal_scroll.clone())
                 .size_full(),
             )
+            .when(self.connection.is_open(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right_2()
+                        .bottom_1()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(px(3.))
+                        .bg(if term_focused {
+                            p.primary.opacity(0.12)
+                        } else {
+                            p.bg_panel
+                        })
+                        .text_size(px(10.))
+                        .text_color(if term_focused {
+                            p.primary
+                        } else {
+                            p.text_muted
+                        })
+                        .child(header_hint),
+                )
+            })
     }
 
     fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
@@ -3993,12 +4083,8 @@ impl SerialWorkspace {
         v_flex()
             .id("col-right-presets")
             .debug_selector(|| "col-right-presets".to_string())
-            .w(px(256.))
-            .flex_shrink_0()
-            .h_full()
+            .size_full()
             .bg(p.bg_panel)
-            .border_l_1()
-            .border_color(p.border)
             // Column Header (32px)
             .child(
                 h_flex()
@@ -4051,6 +4137,13 @@ impl SerialWorkspace {
 
 impl Render for SerialWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_focus_terminal {
+            self.pending_focus_terminal = false;
+            let handle = self.terminal_capture.focus_handle(cx);
+            window.focus(&handle);
+            self.terminal_capture.update(cx, |_, cx| cx.notify());
+        }
+
         let p = SerialPalette::from_cx(cx);
         let left_col = self.render_left_config_column(cx);
         let center_col = self.render_center_column(window, cx);
@@ -4103,11 +4196,27 @@ impl Render for SerialWorkspace {
                 };
                 this.set_work_mode(next, window, cx);
             }))
-            // 1. Left Column: Serial Configuration
-            .child(left_col)
-            // 2. Center Column: Terminal Serial Data + Bottom Manual Send Panel
-            .child(center_col)
-            // 3. Right Column: Predefined Quick-Send Presets (Manual & Periodic)
-            .child(right_col)
+            // Resizable 3-column split workbench (drag either boundary to adjust widths)
+            .child(
+                h_resizable("workspace-columns")
+                    .with_state(&self.columns_resize_state)
+                    .child(
+                        resizable_panel()
+                            .size(px(236.))
+                            .size_range(px(196.)..px(380.))
+                            .child(left_col),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(320.)..Pixels::MAX)
+                            .child(center_col),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(px(266.))
+                            .size_range(px(210.)..px(440.))
+                            .child(right_col),
+                    ),
+            )
     }
 }

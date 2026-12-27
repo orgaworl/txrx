@@ -178,8 +178,20 @@ impl I18n {
     }
     pub fn empty_online_terminal(self) -> &'static str {
         self.pick(
-            "终端模式已连接 — 点击此处可直接按键交互，或使用下方输入框发送",
-            "Terminal connected — click here to type live, or send from the input box below",
+            "终端模式已连接 — 点击此处直接键盘输入，或使用下方输入框发送",
+            "Terminal connected — click here to type directly, or send from the input box below",
+        )
+    }
+    pub fn terminal_focused_badge(self) -> &'static str {
+        self.pick("键盘输入就绪", "TTY Ready")
+    }
+    pub fn terminal_click_to_type(self) -> &'static str {
+        self.pick("点击终端区直接输入", "Click terminal to type")
+    }
+    pub fn port_closed_hint(self) -> &'static str {
+        self.pick(
+            "串口未打开 — 请先在左侧点击「打开串口」",
+            "Port closed — click Open Port on the left first",
         )
     }
     pub fn empty_no_match(self) -> &'static str {

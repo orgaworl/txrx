@@ -25,23 +25,23 @@
   <!-- Left Header (32px) -->
   <rect x="2" y="30" width="215" height="32" fill="#F3F4F7"/>
   <line x1="2" y1="62" x2="218" y2="62" stroke="#DCE0E8" stroke-width="1"/>
-  <text x="12" y="50" fill="#18181B" font-size="12" font-weight="600" class="sans">Serial Config</text>
+  <text x="12" y="50" fill="#1F2937" font-size="12" font-weight="600" class="sans">Serial Config</text>
   <text x="154" y="50" text-anchor="middle" fill="#52525B" font-size="12" class="sans">↻</text>
   <text x="174" y="50" text-anchor="middle" fill="#52525B" font-size="11.5" class="sans">☾</text>
   <rect x="187" y="37" width="23" height="18" rx="3" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="198.5" y="49.5" text-anchor="middle" fill="#18181B" font-size="10" font-weight="500" class="sans">中</text>
+  <text x="198.5" y="49.5" text-anchor="middle" fill="#1F2937" font-size="10" font-weight="500" class="sans">中</text>
 
   <!-- Port -->
   <text x="12" y="80" fill="#52525B" font-size="11" class="sans">Port</text>
   <rect x="12" y="86" width="168" height="24" rx="4" fill="#FFFFFF" stroke="#D0D5DF"/>
-  <text x="18" y="102" fill="#18181B" font-size="11" class="mono">/dev/cu.usbserial-10</text>
+  <text x="18" y="102" fill="#1F2937" font-size="11" class="mono">/dev/cu.usbserial-10</text>
   <rect x="184" y="86" width="22" height="24" rx="4" fill="#FFFFFF" stroke="#D0D5DF"/>
   <text x="195" y="101" text-anchor="middle" fill="#52525B" font-size="10" class="sans">▾</text>
 
   <!-- Baud -->
   <text x="12" y="131" fill="#52525B" font-size="11" class="sans">Baud</text>
   <rect x="86" y="116" width="94" height="24" rx="4" fill="#FFFFFF" stroke="#D0D5DF"/>
-  <text x="93" y="132" fill="#18181B" font-size="11.5" class="mono">115200</text>
+  <text x="93" y="132" fill="#1F2937" font-size="11.5" class="mono">115200</text>
   <rect x="184" y="116" width="22" height="24" rx="4" fill="#FFFFFF" stroke="#D0D5DF"/>
   <text x="195" y="131" text-anchor="middle" fill="#52525B" font-size="10" class="sans">▾</text>
 
@@ -51,25 +51,25 @@
   <text x="118" y="162" text-anchor="middle" fill="#52525B" font-size="10.5" class="mono">5</text>
   <text x="143" y="162" text-anchor="middle" fill="#52525B" font-size="10.5" class="mono">6</text>
   <text x="168" y="162" text-anchor="middle" fill="#52525B" font-size="10.5" class="mono">7</text>
-  <rect x="181" y="148" width="24" height="20" rx="3" fill="#18181B"/>
+  <rect x="181" y="148" width="24" height="20" rx="3" fill=\"#2F6FED\"/>
   <text x="193" y="162" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="600" class="mono">8</text>
 
   <text x="12" y="191" fill="#52525B" font-size="11" class="sans">Parity</text>
   <rect x="86" y="176" width="120" height="22" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <rect x="87" y="177" width="40" height="20" rx="3" fill="#18181B"/>
+  <rect x="87" y="177" width="40" height="20" rx="3" fill=\"#2F6FED\"/>
   <text x="107" y="191" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="600" class="sans">None</text>
   <text x="147" y="191" text-anchor="middle" fill="#52525B" font-size="10.5" class="sans">Odd</text>
   <text x="186" y="191" text-anchor="middle" fill="#52525B" font-size="10.5" class="sans">Even</text>
 
   <text x="12" y="220" fill="#52525B" font-size="11" class="sans">Stop</text>
   <rect x="146" y="205" width="60" height="22" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <rect x="147" y="206" width="29" height="20" rx="3" fill="#18181B"/>
+  <rect x="147" y="206" width="29" height="20" rx="3" fill=\"#2F6FED\"/>
   <text x="161.5" y="220" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="600" class="mono">1</text>
   <text x="191" y="220" text-anchor="middle" fill="#52525B" font-size="10.5" class="mono">2</text>
 
   <text x="12" y="249" fill="#52525B" font-size="11" class="sans">Flow</text>
   <rect x="86" y="234" width="120" height="22" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <rect x="87" y="235" width="40" height="20" rx="3" fill="#18181B"/>
+  <rect x="87" y="235" width="40" height="20" rx="3" fill=\"#2F6FED\"/>
   <text x="107" y="249" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="600" class="sans">None</text>
   <text x="147" y="249" text-anchor="middle" fill="#52525B" font-size="10.5" class="sans">XON</text>
   <text x="186" y="249" text-anchor="middle" fill="#52525B" font-size="10.5" class="sans">RTS</text>
@@ -77,12 +77,12 @@
   <!-- Charset -->
   <text x="12" y="278" fill="#52525B" font-size="11" class="sans">Charset</text>
   <rect x="124" y="263" width="82" height="22" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="165" y="278" text-anchor="middle" fill="#18181B" font-size="10.5" class="mono">🌐 UTF-8</text>
+  <text x="165" y="278" text-anchor="middle" fill="#1F2937" font-size="10.5" class="mono">🌐 UTF-8</text>
 
   <!-- Auto-Reconnect Switch -->
-  <rect x="12" y="295" width="28" height="16" rx="8" fill="#18181B"/>
+  <rect x="12" y="295" width="28" height="16" rx="8" fill=\"#2F6FED\"/>
   <circle cx="32" cy="303" r="6" fill="#FFFFFF"/>
-  <text x="48" y="307" fill="#18181B" font-size="11" class="sans">Auto-Reconnect</text>
+  <text x="48" y="307" fill="#1F2937" font-size="11" class="sans">Auto-Reconnect</text>
 
   <!-- Close / Open Primary Button -->
   <rect x="12" y="321" width="194" height="28" rx="4" fill="#DC2626"/>
@@ -91,12 +91,12 @@
   <!-- Modem Lines -->
   <line x1="12" y1="362" x2="206" y2="362" stroke="#DCE0E8"/>
   <text x="12" y="380" fill="#52525B" font-size="11" font-weight="500" class="sans">Modem Lines</text>
-  <circle cx="17" cy="396" r="3" fill="#10B981"/><text x="23" y="400" fill="#18181B" font-size="10" class="mono">DTR</text>
-  <circle cx="55" cy="396" r="3" fill="#10B981"/><text x="61" y="400" fill="#18181B" font-size="10" class="mono">RTS</text>
-  <circle cx="93" cy="396" r="3" fill="#10B981"/><text x="99" y="400" fill="#18181B" font-size="10" class="mono">CTS</text>
+  <circle cx="17" cy="396" r="3" fill="#10B981"/><text x="23" y="400" fill="#1F2937" font-size="10" class="mono">DTR</text>
+  <circle cx="55" cy="396" r="3" fill="#10B981"/><text x="61" y="400" fill="#1F2937" font-size="10" class="mono">RTS</text>
+  <circle cx="93" cy="396" r="3" fill="#10B981"/><text x="99" y="400" fill="#1F2937" font-size="10" class="mono">CTS</text>
   <circle cx="131" cy="396" r="3" fill="#9FA6B2"/><text x="137" y="400" fill="#8A92A0" font-size="10" class="mono">DSR</text>
   <rect x="166" y="387" width="40" height="18" rx="3" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="186" y="399.5" text-anchor="middle" fill="#18181B" font-size="9.5" class="mono">BREAK</text>
+  <text x="186" y="399.5" text-anchor="middle" fill="#1F2937" font-size="9.5" class="mono">BREAK</text>
 
   <!-- Terminal & View -->
   <line x1="12" y1="416" x2="206" y2="416" stroke="#DCE0E8"/>
@@ -111,9 +111,9 @@
   <text x="61.5" y="488" text-anchor="middle" fill="#111827" font-size="10.5" font-weight="600" class="mono">TTY</text>
   <text x="157" y="488" text-anchor="middle" fill="#52525B" font-size="10.5" class="mono">HEX</text>
 
-  <rect x="12" y="503" width="52" height="21" rx="4" fill="#18181B"/>
+  <rect x="12" y="503" width="52" height="21" rx="4" fill=\"#2F6FED\"/>
   <text x="38" y="517" text-anchor="middle" fill="#FFFFFF" font-size="10.5" class="sans">Echo</text>
-  <rect x="70" y="503" width="58" height="21" rx="4" fill="#18181B"/>
+  <rect x="70" y="503" width="58" height="21" rx="4" fill=\"#2F6FED\"/>
   <text x="99" y="517" text-anchor="middle" fill="#FFFFFF" font-size="10.5" class="sans">Follow</text>
 
   <!-- ================= COLUMN 2: CENTER TERMINAL + MANUAL SEND (x=219..862) ================= -->
@@ -126,24 +126,24 @@
   <text x="652" y="50" fill="#8A92A0" font-size="10.5" class="sans">Reset</text>
 
   <rect x="696" y="36" width="48" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="720" y="49.5" text-anchor="middle" fill="#18181B" font-size="10.5" class="sans">Pause</text>
+  <text x="720" y="49.5" text-anchor="middle" fill="#1F2937" font-size="10.5" class="sans">Pause</text>
   <rect x="749" y="36" width="54" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="776" y="49.5" text-anchor="middle" fill="#18181B" font-size="10.5" class="sans">Save ▾</text>
+  <text x="776" y="49.5" text-anchor="middle" fill="#1F2937" font-size="10.5" class="sans">Save ▾</text>
   <rect x="808" y="36" width="46" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="831" y="49.5" text-anchor="middle" fill="#18181B" font-size="10.5" class="sans">Clear</text>
+  <text x="831" y="49.5" text-anchor="middle" fill="#1F2937" font-size="10.5" class="sans">Clear</text>
 
   <!-- Center Upper: Live Interactive Terminal Console (y=63..544) -->
   <rect x="219" y="63" width="643" height="481" fill="#FFFFFF"/>
-  <text x="232" y="90" fill="#18181B" font-size="12.5" class="mono">ESP-ROM:esp32s3-20210327</text>
-  <text x="232" y="110" fill="#18181B" font-size="12.5" class="mono">Build:Mar 27 2021  rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)</text>
-  <text x="232" y="130" fill="#18181B" font-size="12.5" class="mono">I (248) main_task: Calling app_main()</text>
+  <text x="232" y="90" fill="#1F2937" font-size="12.5" class="mono">ESP-ROM:esp32s3-20210327</text>
+  <text x="232" y="110" fill="#1F2937" font-size="12.5" class="mono">Build:Mar 27 2021  rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)</text>
+  <text x="232" y="130" fill="#1F2937" font-size="12.5" class="mono">I (248) main_task: Calling app_main()</text>
   <text x="232" y="156" fill="#2563EB" font-size="12.5" class="mono">&gt; AT+GMR</text>
-  <text x="232" y="176" fill="#18181B" font-size="12.5" class="mono">AT version:3.4.0.0(s-8589a1f - ESP32S3 - 2026)</text>
+  <text x="232" y="176" fill="#1F2937" font-size="12.5" class="mono">AT version:3.4.0.0(s-8589a1f - ESP32S3 - 2026)</text>
   <text x="232" y="196" fill="#059669" font-size="12.5" font-weight="600" class="mono">OK</text>
   <text x="232" y="222" fill="#2563EB" font-size="12.5" class="mono">&gt; PING</text>
   <text x="232" y="242" fill="#059669" font-size="12.5" class="mono">PONG (seq=1, rtt=2ms)</text>
   <text x="232" y="262" fill="#059669" font-size="12.5" class="mono">PONG (seq=2, rtt=2ms)</text>
-  <text x="232" y="288" fill="#18181B" font-size="12.5" class="mono">uart:~$ ▋</text>
+  <text x="232" y="288" fill="#1F2937" font-size="12.5" class="mono">uart:~$ ▋</text>
 
   <!-- Center Lower: Manual Input & Send Panel (y=545..618) -->
   <rect x="219" y="545" width="643" height="73" fill="#F6F7F9"/>
@@ -156,26 +156,26 @@
   <text x="292" y="566.5" text-anchor="middle" fill="#52525B" font-size="10.5" class="mono">HEX</text>
 
   <rect x="319" y="552" width="48" height="22" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="343" y="566.5" text-anchor="middle" fill="#18181B" font-size="10.5" class="mono">CRLF</text>
+  <text x="343" y="566.5" text-anchor="middle" fill="#1F2937" font-size="10.5" class="mono">CRLF</text>
 
   <rect x="372" y="552" width="54" height="22" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="399" y="566.5" text-anchor="middle" fill="#18181B" font-size="10.5" class="mono">No CRC</text>
+  <text x="399" y="566.5" text-anchor="middle" fill="#1F2937" font-size="10.5" class="mono">No CRC</text>
 
   <rect x="436" y="555" width="28" height="16" rx="8" fill="#D4D8E1"/>
   <circle cx="444" cy="563" r="6" fill="#FFFFFF"/>
-  <text x="469" y="566.5" fill="#18181B" font-size="10.5" class="sans">Loop</text>
+  <text x="469" y="566.5" fill="#1F2937" font-size="10.5" class="sans">Loop</text>
   <rect x="498" y="552" width="48" height="22" rx="4" fill="#FFFFFF" stroke="#D0D5DF"/>
-  <text x="505" y="566.5" fill="#18181B" font-size="10.5" class="mono">1000</text>
+  <text x="505" y="566.5" fill="#1F2937" font-size="10.5" class="mono">1000</text>
   <text x="550" y="566.5" fill="#8A92A0" font-size="10" class="sans">ms</text>
 
   <!-- Row B of Manual Send: Input + "+ Add Preset ⌘B" + "Send" -->
-  <rect x="229" y="581" width="464" height="28" rx="4" fill="#FFFFFF" stroke="#18181B"/>
-  <text x="238" y="599" fill="#18181B" font-size="11.5" class="mono">AT+CWJAP?</text>
+  <rect x="229" y="581" width="464" height="28" rx="4" fill="#FFFFFF" stroke="#2F6FED"/>
+  <text x="238" y="599" fill="#1F2937" font-size="11.5" class="mono">AT+CWJAP?</text>
 
   <rect x="699" y="581" width="98" height="28" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="748" y="599" text-anchor="middle" fill="#18181B" font-size="11" font-weight="500" class="sans">+ Add Preset ⌘B</text>
+  <text x="748" y="599" text-anchor="middle" fill="#1F2937" font-size="11" font-weight="500" class="sans">+ Add Preset ⌘B</text>
 
-  <rect x="803" y="581" width="50" height="28" rx="4" fill="#18181B"/>
+  <rect x="803" y="581" width="50" height="28" rx="4" fill=\"#2F6FED\"/>
   <text x="828" y="599" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="600" class="sans">Send</text>
 
   <!-- ================= COLUMN 3: RIGHT QUICK-SEND PRESETS (x=863..1118) ================= -->
@@ -185,28 +185,28 @@
   <!-- Right Header (32px) -->
   <rect x="863" y="30" width="255" height="32" fill="#F3F4F7"/>
   <line x1="863" y1="62" x2="1118" y2="62" stroke="#DCE0E8" stroke-width="1"/>
-  <text x="874" y="50" fill="#18181B" font-size="12" font-weight="600" class="sans">Quick Send (4)</text>
+  <text x="874" y="50" fill="#1F2937" font-size="12" font-weight="600" class="sans">Quick Send (4)</text>
   <rect x="1062" y="36" width="46" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="1085" y="49.5" text-anchor="middle" fill="#18181B" font-size="10.5" font-weight="500" class="sans">+ New</text>
+  <text x="1085" y="49.5" text-anchor="middle" fill="#1F2937" font-size="10.5" font-weight="500" class="sans">+ New</text>
 
   <!-- Preset Card 1 (Manual Send) -->
   <rect x="872" y="72" width="236" height="82" rx="5" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="881" y="89" fill="#18181B" font-size="11.5" font-weight="600" class="sans">AT Probe</text>
+  <text x="881" y="89" fill="#1F2937" font-size="11.5" font-weight="600" class="sans">AT Probe</text>
   <rect x="937" y="78" width="52" height="14" rx="2" fill="#F6F7F9"/>
   <text x="963" y="88.5" text-anchor="middle" fill="#8A92A0" font-size="9.5" class="mono">TXT·CRLF</text>
   <text x="1080" y="89" fill="#8A92A0" font-size="11" class="sans">⚙  ✕</text>
   <rect x="881" y="96" width="218" height="22" rx="3" fill="#F6F7F9"/>
   <text x="887" y="111" fill="#52525B" font-size="11" class="mono">AT</text>
   <rect x="881" y="125" width="96" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <rect x="882" y="126" width="47" height="18" rx="3" fill="#18181B"/>
+  <rect x="882" y="126" width="47" height="18" rx="3" fill=\"#2F6FED\"/>
   <text x="905.5" y="138.5" text-anchor="middle" fill="#FFFFFF" font-size="10" font-weight="600" class="sans">Manual</text>
   <text x="953" y="138.5" text-anchor="middle" fill="#52525B" font-size="10" class="sans">Timer</text>
-  <rect x="1055" y="125" width="44" height="20" rx="4" fill="#18181B"/>
+  <rect x="1055" y="125" width="44" height="20" rx="4" fill=\"#2F6FED\"/>
   <text x="1077" y="138.5" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="600" class="sans">Send</text>
 
   <!-- Preset Card 2 (Active Periodic Timer Running!) -->
   <rect x="872" y="164" width="236" height="82" rx="5" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
-  <text x="881" y="181" fill="#18181B" font-size="11.5" font-weight="600" class="sans">Heartbeat Ping</text>
+  <text x="881" y="181" fill="#1F2937" font-size="11.5" font-weight="600" class="sans">Heartbeat Ping</text>
   <rect x="969" y="170" width="52" height="14" rx="2" fill="#F6F7F9"/>
   <text x="995" y="180.5" text-anchor="middle" fill="#8A92A0" font-size="9.5" class="mono">TXT·CRLF</text>
   <text x="1080" y="181" fill="#8A92A0" font-size="11" class="sans">⚙  ✕</text>
@@ -214,7 +214,7 @@
   <text x="887" y="203" fill="#52525B" font-size="11" class="mono">PING</text>
   <rect x="881" y="217" width="96" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
   <text x="905" y="230.5" text-anchor="middle" fill="#52525B" font-size="10" class="sans">Manual</text>
-  <rect x="929" y="218" width="47" height="18" rx="3" fill="#18181B"/>
+  <rect x="929" y="218" width="47" height="18" rx="3" fill=\"#2F6FED\"/>
   <text x="952.5" y="230.5" text-anchor="middle" fill="#FFFFFF" font-size="10" font-weight="600" class="sans">Timer</text>
   <text x="1032" y="230.5" text-anchor="end" fill="#52525B" font-size="10" class="mono">1000ms</text>
   <rect x="1055" y="217" width="44" height="20" rx="4" fill="#DC2626"/>
@@ -222,15 +222,15 @@
 
   <!-- Preset Card 3 (HEX + Modbus CRC16) -->
   <rect x="872" y="256" width="236" height="82" rx="5" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <text x="881" y="273" fill="#18181B" font-size="11.5" font-weight="600" class="sans">Modbus Read Regs</text>
+  <text x="881" y="273" fill="#1F2937" font-size="11.5" font-weight="600" class="sans">Modbus Read Regs</text>
   <rect x="989" y="262" width="76" height="14" rx="2" fill="#F6F7F9"/>
   <text x="1027" y="272.5" text-anchor="middle" fill="#8A92A0" font-size="9.5" class="mono">HEX·MODBUS</text>
   <rect x="881" y="280" width="218" height="22" rx="3" fill="#F6F7F9"/>
   <text x="887" y="295" fill="#52525B" font-size="11" class="mono">01 03 00 00 00 02</text>
   <rect x="881" y="309" width="96" height="20" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
-  <rect x="882" y="310" width="47" height="18" rx="3" fill="#18181B"/>
+  <rect x="882" y="310" width="47" height="18" rx="3" fill=\"#2F6FED\"/>
   <text x="905.5" y="322.5" text-anchor="middle" fill="#FFFFFF" font-size="10" font-weight="600" class="sans">Manual</text>
   <text x="953" y="322.5" text-anchor="middle" fill="#52525B" font-size="10" class="sans">Timer</text>
-  <rect x="1055" y="309" width="44" height="20" rx="4" fill="#18181B"/>
+  <rect x="1055" y="309" width="44" height="20" rx="4" fill=\"#2F6FED\"/>
   <text x="1077" y="322.5" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="600" class="sans">Send</text>
 </svg>

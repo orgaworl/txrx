@@ -5,8 +5,8 @@
 
 use chrono::Local;
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Focusable, Modifiers, Pixels, TestAppContext,
-    VisualTestContext, WindowBounds, WindowOptions, point, prelude::*, px, size,
+    Bounds, Entity, EntityInputHandler, Modifiers, Pixels, TestAppContext, VisualTestContext,
+    WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Root, Sizable};
@@ -78,11 +78,17 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();
 
-    // Verify gpui-component global theme is explicitly Light on startup
+    // Verify gpui-component global theme is Light with refined Steel Blue primary (not pitch black)
     vcx.update(|_, cx| {
         assert!(
             !cx.theme().is_dark(),
             "gpui-component must start in Light / Daylight theme by default"
+        );
+        // Steel blue primary has substantial saturation (not achromatic black)
+        assert!(
+            cx.theme().primary.s > 0.4,
+            "Primary accent should be refined steel blue, got {:?}",
+            cx.theme().primary
         );
     });
 
@@ -91,7 +97,12 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     let center_col = vcx.debug_bounds("col-center-terminal").unwrap();
     let right_col = vcx.debug_bounds("col-right-presets").unwrap();
     let manual_panel = vcx.debug_bounds("panel-manual-send").unwrap();
+    let break_btn = vcx.debug_bounds("btn-send-break").unwrap();
 
+    assert!(
+        break_btn.right() <= left_col.right() + px(1.0),
+        "BREAK button clipped outside Left Column: {break_btn:?} vs {left_col:?}"
+    );
     assert!(
         left_col.right() <= center_col.left() + px(1.0),
         "Left column overlapped center column: {left_col:?} vs {center_col:?}"
@@ -104,6 +115,65 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         manual_panel.left() >= center_col.left() - px(1.0)
             && manual_panel.right() <= center_col.right() + px(1.0),
         "Manual send panel must sit inside the bottom of the Center column: {manual_panel:?} vs {center_col:?}"
+    );
+
+    // Drag Left|Center divider rightward by +44px (step 1 initiates drag, step 2 resizes!)
+    let left_before = left_col.size.width;
+    let divider_left = point(left_col.right(), px(260.));
+    let divider_left_mid = point(left_col.right() + px(8.), px(260.));
+    let divider_left_target = point(left_col.right() + px(44.), px(260.));
+    vcx.simulate_mouse_move(divider_left, None, Modifiers::none());
+    vcx.simulate_mouse_down(divider_left, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(
+        divider_left_mid,
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(
+        divider_left_target,
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(
+        divider_left_target,
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    let left_after = vcx.debug_bounds("col-left-config").unwrap().size.width;
+    assert!(
+        left_after > left_before + px(20.),
+        "Dragging Left|Center boundary should widen Left column: before={left_before:?}, after={left_after:?}"
+    );
+
+    // Drag Center|Right divider leftward by -40px and verify Right Column widens smoothly!
+    let right_before = vcx.debug_bounds("col-right-presets").unwrap().size.width;
+    let divider_right_x = vcx.debug_bounds("col-right-presets").unwrap().left();
+    let divider_right = point(divider_right_x, px(260.));
+    let divider_right_mid = point(divider_right_x - px(8.), px(260.));
+    let divider_right_target = point(divider_right_x - px(40.), px(260.));
+    vcx.simulate_mouse_move(divider_right, None, Modifiers::none());
+    vcx.simulate_mouse_down(divider_right, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(
+        divider_right_mid,
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(
+        divider_right_target,
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(
+        divider_right_target,
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    let right_after = vcx.debug_bounds("col-right-presets").unwrap().size.width;
+    assert!(
+        right_after > right_before + px(15.),
+        "Dragging Center|Right boundary should widen Right column: before={right_before:?}, after={right_after:?}"
     );
 
     let core_selectors = [
@@ -373,14 +443,22 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         }
     }
 
-    // 1. Live Interactive Terminal Mode typing ("AT" + Enter -> "OK")
+    // 1. Live Interactive Terminal Mode typing via REAL click-to-focus + simulate_input ("AT" + Enter -> "OK")
     ws.update_in(&mut vcx, |w, window, cx| {
         w.clear_terminal(cx);
-        window.focus(&w.terminal_capture.focus_handle(cx));
-        w.terminal_capture.update(cx, |cap, cx| {
-            cap.replace_text_in_range(None, "AT", window, cx);
-        });
+        // Move focus away to tx_input first, then prove clicking terminal-viewport focuses & registers handle_input!
+        w.tx_input.update(cx, |i, cx| i.focus(window, cx));
     });
+    vcx.run_until_parked();
+
+    let term_bounds = vcx
+        .debug_bounds("terminal-viewport")
+        .expect("terminal-viewport bounds");
+    vcx.simulate_click(term_bounds.center(), Modifiers::none());
+    vcx.run_until_parked();
+
+    // Use REAL GPUI simulate_input (invokes window.handle_input registered by TerminalInputHook!)
+    vcx.simulate_input("AT");
     vcx.run_until_parked();
     vcx.dispatch_action(TermEnter);
 
@@ -388,14 +466,17 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
         if ws.read_with(&vcx, |w, _| {
-            w.terminal_screen.export_all_text().contains("OK")
+            let txt = w.terminal_screen.export_all_text();
+            txt.contains("AT") && txt.contains("OK")
         }) {
             break;
         }
     }
-    assert!(ws.read_with(&vcx, |w, _| {
-        w.terminal_screen.export_all_text().contains("OK")
-    }));
+    let tty_text = ws.read_with(&vcx, |w, _| w.terminal_screen.export_all_text());
+    assert!(
+        tty_text.contains("AT") && tty_text.contains("OK"),
+        "Real click + simulate_input in Terminal Mode should echo 'AT' and receive 'OK', got: {tty_text:?}"
+    );
 
     // 2. Switch encoding to GBK and verify genuine 8-byte GBK + CRLF transmission & decoding
     ws.update_in(&mut vcx, |w, window, cx| {
