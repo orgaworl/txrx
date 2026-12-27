@@ -25,7 +25,7 @@ impl SerialWorkspace {
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let soft = p.soft_toggle_variant(cx);
         let t = self.i18n();
         let busy = self.connection.is_busy();

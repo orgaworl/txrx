@@ -1,6 +1,6 @@
-//! Default Daylight, Nord Light/Dark, and One Dark Light/Dark theme integration with `gpui-component`.
+//! Orthogonal 2×3 theme integration (`Light`/`Dark` × `Default`/`Nord`/`One Dark`) with `gpui-component`.
 
-use crate::config::{DarkThemePreset, LightThemePreset, ThemeMode};
+use crate::config::{ThemeMode, ThemePalette};
 use crate::i18n::UiLang;
 use gpui::{App, Hsla, Window, WindowAppearance, px, rgb, rgba};
 use gpui_component::button::ButtonCustomVariant;
@@ -31,14 +31,14 @@ pub fn resolve_is_dark(mode: ThemeMode, appearance: WindowAppearance) -> bool {
 
 /// Synchronizes `gpui-component`'s global theme and locale with `WorkspaceConfig`.
 ///
-/// - Light mode: **Default** (Daylight Steel Blue `#2F6FED`), **Nord Light** (Snow Storm),
-///   or **One Dark Light** (Atom One Light).
-/// - Dark mode: **Nord** (Polar Night + Frost) or **One Dark** (Atom / Zed One Dark Pro).
+/// Uses an orthogonal 2×3 matrix (`is_dark` × [`ThemePalette`]):
+/// - **Default**: Daylight Steel Blue (`#2F6FED`) / Neutral Slate Dark (`#3B82F6`).
+/// - **Nord**: Snow Storm Light (`#ECEFF4`) / Polar Night Dark (`#2E3440`).
+/// - **One Dark**: Atom One Light (`#FAFAFA`) / Atom One Dark Pro (`#282C34`).
 /// - `ThemeMode::System` automatically follows the live OS Light/Dark appearance.
 pub fn sync_component_theme_and_locale(
     mode: ThemeMode,
-    light_preset: LightThemePreset,
-    dark_preset: DarkThemePreset,
+    palette: ThemePalette,
     lang: UiLang,
     window: Option<&mut Window>,
     cx: &mut App,
@@ -66,9 +66,9 @@ pub fn sync_component_theme_and_locale(
     theme.radius = px(5.0);
 
     if !is_dark {
-        match light_preset {
+        match palette {
             // Default crisp Daylight Steel Blue palette
-            LightThemePreset::Default => {
+            ThemePalette::Default => {
                 theme.background = rgb(0xFFFFFF).into();
                 theme.foreground = rgb(0x1F2937).into();
                 theme.muted_foreground = rgb(0x64748B).into();
@@ -100,7 +100,7 @@ pub fn sync_component_theme_and_locale(
                 theme.selection = rgba(0x2F6FED28).into();
             }
             // Official Nord Snow Storm Light palette (nord6/nord5/nord4 + nord0 ink + nord10 Frost)
-            LightThemePreset::Nord => {
+            ThemePalette::Nord => {
                 theme.background = rgb(0xF7F9FC).into();
                 theme.foreground = rgb(0x2E3440).into(); // nord0
                 theme.muted_foreground = rgb(0x4C566A).into(); // nord3
@@ -136,7 +136,7 @@ pub fn sync_component_theme_and_locale(
                 theme.danger_hover = rgb(0xA94F58).into();
             }
             // Official Atom / Zed One Light palette (companion daylight theme to One Dark)
-            LightThemePreset::OneDark => {
+            ThemePalette::OneDark => {
                 theme.background = rgb(0xFAFAFA).into();
                 theme.foreground = rgb(0x383A42).into();
                 theme.muted_foreground = rgb(0x696C77).into();
@@ -173,9 +173,45 @@ pub fn sync_component_theme_and_locale(
             }
         }
     } else {
-        match dark_preset {
+        match palette {
+            // Default calm Neutral-Slate Steel Blue dark palette (companion to Default Light)
+            ThemePalette::Default => {
+                theme.background = rgb(0x181B22).into();
+                theme.foreground = rgb(0xE5E7EB).into();
+                theme.muted_foreground = rgb(0x94A3B8).into();
+                theme.title_bar = rgb(0x14171D).into();
+                theme.secondary = rgb(0x1F242E).into();
+                theme.secondary_hover = rgb(0x282E3B).into();
+                theme.secondary_active = rgb(0x323A4A).into();
+                theme.tab_bar = rgb(0x1F242E).into();
+                theme.tab_active = rgb(0x282E3B).into();
+                theme.tab_active_foreground = rgb(0xF8FAFC).into();
+                theme.border = rgb(0x2D3443).into();
+                theme.input = rgb(0x374151).into();
+                theme.popover = rgb(0x1F242E).into();
+                theme.popover_foreground = rgb(0xE5E7EB).into();
+                theme.list_hover = rgb(0x262C38).into();
+
+                theme.primary = rgb(0x3B82F6).into();
+                theme.primary_hover = rgb(0x60A5FA).into();
+                theme.primary_active = rgb(0x2563EB).into();
+                theme.primary_foreground = rgb(0xFFFFFF).into();
+                theme.accent = rgb(0x252D3D).into();
+                theme.accent_foreground = rgb(0x93C5FD).into();
+                theme.ring = rgba(0x3B82F680).into();
+                theme.caret = rgb(0x60A5FA).into();
+                theme.progress_bar = rgb(0x3B82F6).into();
+                theme.drag_border = rgb(0x60A5FA).into();
+                theme.switch = rgb(0x374151).into();
+                theme.switch_thumb = rgb(0xF8FAFC).into();
+                theme.selection = rgba(0x3B82F638).into();
+                theme.success = rgb(0x34D399).into();
+                theme.warning = rgb(0xFBBF24).into();
+                theme.danger = rgb(0xF87171).into();
+                theme.danger_hover = rgb(0xEF4444).into();
+            }
             // Official Arctic Nord palette (Polar Night + Snow Storm + Frost + Aurora)
-            DarkThemePreset::Nord => {
+            ThemePalette::Nord => {
                 theme.background = rgb(0x2E3440).into(); // nord0
                 theme.foreground = rgb(0xECEFF4).into(); // nord6
                 theme.muted_foreground = rgb(0x9AA5B8).into();
@@ -212,7 +248,7 @@ pub fn sync_component_theme_and_locale(
                 theme.danger_hover = rgb(0xCC6D76).into();
             }
             // Official Atom / Zed One Dark Pro palette
-            DarkThemePreset::OneDark => {
+            ThemePalette::OneDark => {
                 theme.background = rgb(0x282C34).into();
                 theme.foreground = rgb(0xD7DAE0).into();
                 theme.muted_foreground = rgb(0x848B98).into();
@@ -256,8 +292,7 @@ pub fn sync_component_theme_and_locale(
 #[derive(Debug, Clone, Copy)]
 pub struct SerialPalette {
     pub is_dark: bool,
-    pub light_preset: LightThemePreset,
-    pub dark_preset: DarkThemePreset,
+    pub palette: ThemePalette,
     pub bg_app: Hsla,
     pub bg_header: Hsla,
     pub bg_panel: Hsla,
@@ -278,26 +313,26 @@ pub struct SerialPalette {
 }
 
 impl SerialPalette {
-    pub fn from_cx(cx: &App, light_preset: LightThemePreset, dark_preset: DarkThemePreset) -> Self {
+    pub fn from_cx(cx: &App, palette: ThemePalette) -> Self {
         let t = cx.theme();
         let is_dark = t.is_dark();
         let (rx, tx) = if !is_dark {
-            match light_preset {
-                LightThemePreset::Default => (rgb(0x059669).into(), rgb(0x2563EB).into()),
-                LightThemePreset::Nord => (rgb(0x4F7D46).into(), rgb(0x466D9B).into()),
-                LightThemePreset::OneDark => (rgb(0x50A14F).into(), rgb(0x4078F2).into()),
+            match palette {
+                ThemePalette::Default => (rgb(0x059669).into(), rgb(0x2563EB).into()),
+                ThemePalette::Nord => (rgb(0x4F7D46).into(), rgb(0x466D9B).into()),
+                ThemePalette::OneDark => (rgb(0x50A14F).into(), rgb(0x4078F2).into()),
             }
         } else {
-            match dark_preset {
-                DarkThemePreset::Nord => (rgb(0xA3BE8C).into(), rgb(0x88C0D0).into()),
-                DarkThemePreset::OneDark => (rgb(0x98C379).into(), rgb(0x61AFEF).into()),
+            match palette {
+                ThemePalette::Default => (rgb(0x34D399).into(), rgb(0x60A5FA).into()),
+                ThemePalette::Nord => (rgb(0xA3BE8C).into(), rgb(0x88C0D0).into()),
+                ThemePalette::OneDark => (rgb(0x98C379).into(), rgb(0x61AFEF).into()),
             }
         };
 
         Self {
             is_dark,
-            light_preset,
-            dark_preset,
+            palette,
             bg_app: t.background,
             bg_header: t.title_bar,
             bg_panel: t.secondary,
@@ -322,20 +357,20 @@ impl SerialPalette {
     /// Manual/Timer, Terminal/Framed, Text/HEX) so primary CTAs (`Open Port`, `Send`) stand out.
     pub fn soft_toggle_variant(&self, cx: &App) -> ButtonCustomVariant {
         if !self.is_dark {
-            match self.light_preset {
-                LightThemePreset::Default => ButtonCustomVariant::new(cx)
+            match self.palette {
+                ThemePalette::Default => ButtonCustomVariant::new(cx)
                     .color(rgb(0xE6ECF5).into())
                     .foreground(rgb(0x233B66).into())
                     .border(rgb(0xBFCDE0).into())
                     .hover(rgb(0xDCE4F0).into())
                     .active(rgb(0xD0DCEB).into()),
-                LightThemePreset::Nord => ButtonCustomVariant::new(cx)
+                ThemePalette::Nord => ButtonCustomVariant::new(cx)
                     .color(rgb(0xDCE4EE).into())
                     .foreground(rgb(0x2E3440).into())
                     .border(rgb(0xB4C4D8).into())
                     .hover(rgb(0xD2DCE8).into())
                     .active(rgb(0xC8D4E3).into()),
-                LightThemePreset::OneDark => ButtonCustomVariant::new(cx)
+                ThemePalette::OneDark => ButtonCustomVariant::new(cx)
                     .color(rgb(0xE4EBF8).into())
                     .foreground(rgb(0x2C509E).into())
                     .border(rgb(0xBCCBF0).into())
@@ -343,17 +378,23 @@ impl SerialPalette {
                     .active(rgb(0xCEDCF3).into()),
             }
         } else {
-            match self.dark_preset {
-                DarkThemePreset::Nord => ButtonCustomVariant::new(cx)
+            match self.palette {
+                ThemePalette::Default => ButtonCustomVariant::new(cx)
+                    .color(rgb(0x283244).into())
+                    .foreground(rgb(0xE2E8F0).into())
+                    .border(rgb(0x3B82F6).into())
+                    .hover(rgb(0x303D54).into())
+                    .active(rgb(0x303D54).into()),
+                ThemePalette::Nord => ButtonCustomVariant::new(cx)
                     .color(rgb(0x434C5E).into())
                     .foreground(rgb(0xECEFF4).into())
                     .border(rgb(0x5E81AC).into())
                     .hover(rgb(0x4C566A).into())
                     .active(rgb(0x4C566A).into()),
-                DarkThemePreset::OneDark => ButtonCustomVariant::new(cx)
+                ThemePalette::OneDark => ButtonCustomVariant::new(cx)
                     .color(rgb(0x323844).into())
                     .foreground(rgb(0xE5E9F0).into())
-                    .border(rgb(0x4D5668).into())
+                    .border(rgb(0x528BFF).into())
                     .hover(rgb(0x3A4150).into())
                     .active(rgb(0x3A4150).into()),
             }

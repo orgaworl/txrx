@@ -16,7 +16,7 @@ use std::ops::Range;
 impl SerialWorkspace {
     pub(super) fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.rebuild_display_rows_if_needed();
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let t = self.i18n();
         let row_count = self.display_rows.len();
 
@@ -198,7 +198,7 @@ impl SerialWorkspace {
             .find(|e| e.id == selected_id)?
             .clone();
 
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let hex_str = if entry.bytes.is_empty() {
             entry.note.clone().unwrap_or_default()
         } else {

@@ -14,9 +14,7 @@ use gpui_serial::app::{
     AddComposerToPresets, ClearTerminal, ConnectionState, FocusFilterInput, SerialWorkspace,
     TermEnter, ToggleThemeMode, ZoomIn, ZoomReset, bind_workspace_keys,
 };
-use gpui_serial::config::{
-    DarkThemePreset, LightThemePreset, ThemeMode, WorkMode, WorkspaceConfig,
-};
+use gpui_serial::config::{ThemeMode, ThemePalette, WorkMode, WorkspaceConfig};
 use gpui_serial::framing::{
     DEFAULT_MAX_LOG_ENTRIES, FrameAccumulator, FramingMode, LogBuffer, MAX_TOTAL_BUFFERED_BYTES,
 };
@@ -53,9 +51,9 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     });
 
     let mut cfg = WorkspaceConfig::default();
-    // Verify Follow System theme/language, Default Light palette, 12px terminal font, and Terminal Mode are out-of-the-box defaults!
+    // Verify Follow System theme/language, Default palette, 12px terminal font, and Terminal Mode are out-of-the-box defaults!
     assert_eq!(cfg.theme, ThemeMode::System);
-    assert_eq!(cfg.light_preset, LightThemePreset::Default);
+    assert_eq!(cfg.palette, ThemePalette::Default);
     assert_eq!(cfg.lang, UiLang::System);
     assert!(matches!(cfg.lang.resolved(), UiLang::Zh | UiLang::En));
     assert_eq!(cfg.terminal_font_size, 12);
@@ -232,12 +230,12 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.simulate_click(theme_btn.center(), Modifiers::none());
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
     assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.dark_preset),
-        DarkThemePreset::Nord
+        ws.read_with(&vcx, |w, _| w.config.palette),
+        ThemePalette::Default
     );
     vcx.update(|_, cx| assert!(cx.theme().is_dark()));
 
-    // 2b. Open full Settings modal, switch Dark Palette (Nord / One Dark), and customize a shortcut!
+    // 2b. Open full Settings modal and verify the full 2×3 orthogonal theme matrix (Dark/Light × Default/Nord/One Dark)!
     let settings_btn = vcx.debug_bounds("btn-settings").unwrap();
     vcx.simulate_click(settings_btn.center(), Modifiers::none());
     vcx.run_until_parked();
@@ -247,36 +245,71 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         "Settings modal should open when clicking btn-settings"
     );
 
-    let onedark_btn = vcx.debug_bounds("btn-dark-onedark").unwrap();
-    vcx.simulate_click(onedark_btn.center(), Modifiers::none());
+    // Dark × (Default, Nord, One Dark): switching palettes in Dark mode must STAY in Dark mode!
+    let dark_default_bg = vcx.update(|_, cx| {
+        assert!(cx.theme().is_dark());
+        cx.theme().background
+    });
+
+    let palette_nord_btn = vcx.debug_bounds("btn-palette-nord").unwrap();
+    vcx.simulate_click(palette_nord_btn.center(), Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.dark_preset),
-        DarkThemePreset::OneDark
+        ws.read_with(&vcx, |w, _| w.config.palette),
+        ThemePalette::Nord
     );
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
-    let onedark_bg = vcx.update(|_, cx| cx.theme().background);
+    let dark_nord_bg = vcx.update(|_, cx| {
+        assert!(cx.theme().is_dark());
+        cx.theme().background
+    });
 
-    let nord_btn = vcx.debug_bounds("btn-dark-nord").unwrap();
-    vcx.simulate_click(nord_btn.center(), Modifiers::none());
+    let palette_onedark_btn = vcx.debug_bounds("btn-palette-onedark").unwrap();
+    vcx.simulate_click(palette_onedark_btn.center(), Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.dark_preset),
-        DarkThemePreset::Nord
+        ws.read_with(&vcx, |w, _| w.config.palette),
+        ThemePalette::OneDark
     );
-    let nord_bg = vcx.update(|_, cx| cx.theme().background);
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
+    let dark_onedark_bg = vcx.update(|_, cx| {
+        assert!(cx.theme().is_dark());
+        cx.theme().background
+    });
+
     assert_ne!(
-        onedark_bg, nord_bg,
-        "Nord and One Dark palettes must produce distinct background themes"
+        dark_default_bg, dark_nord_bg,
+        "Default Dark and Nord Dark must produce distinct backgrounds"
+    );
+    assert_ne!(
+        dark_nord_bg, dark_onedark_bg,
+        "Nord Dark and One Dark must produce distinct backgrounds"
+    );
+    assert_ne!(
+        dark_default_bg, dark_onedark_bg,
+        "Default Dark and One Dark must produce distinct backgrounds"
     );
 
-    // Switch Light Palettes (Default / Nord / One Dark) and verify 3 distinct Light backgrounds
-    let light_nord_btn = vcx.debug_bounds("btn-light-nord").unwrap();
-    vcx.simulate_click(light_nord_btn.center(), Modifiers::none());
+    // Switch Appearance to Light -> preserves active One Dark palette, then test Nord Light & Default Light!
+    let set_light_btn = vcx.debug_bounds("btn-set-light").unwrap();
+    vcx.simulate_click(set_light_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Light);
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.palette),
+        ThemePalette::OneDark
+    );
+    let light_onedark_bg = vcx.update(|_, cx| {
+        assert!(!cx.theme().is_dark());
+        cx.theme().background
+    });
+
+    let palette_nord_btn = vcx.debug_bounds("btn-palette-nord").unwrap();
+    vcx.simulate_click(palette_nord_btn.center(), Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.light_preset),
-        LightThemePreset::Nord
+        ws.read_with(&vcx, |w, _| w.config.palette),
+        ThemePalette::Nord
     );
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Light);
     let light_nord_bg = vcx.update(|_, cx| {
@@ -284,26 +317,19 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         cx.theme().background
     });
 
-    let light_onedark_btn = vcx.debug_bounds("btn-light-onedark").unwrap();
-    vcx.simulate_click(light_onedark_btn.center(), Modifiers::none());
+    let palette_def_btn = vcx.debug_bounds("btn-palette-default").unwrap();
+    vcx.simulate_click(palette_def_btn.center(), Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.light_preset),
-        LightThemePreset::OneDark
+        ws.read_with(&vcx, |w, _| w.config.palette),
+        ThemePalette::Default
     );
-    let light_onedark_bg = vcx.update(|_, cx| {
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Light);
+    let light_def_bg = vcx.update(|_, cx| {
         assert!(!cx.theme().is_dark());
         cx.theme().background
     });
 
-    let light_def_btn = vcx.debug_bounds("btn-light-default").unwrap();
-    vcx.simulate_click(light_def_btn.center(), Modifiers::none());
-    vcx.run_until_parked();
-    assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.light_preset),
-        LightThemePreset::Default
-    );
-    let light_def_bg = vcx.update(|_, cx| cx.theme().background);
     assert_ne!(
         light_nord_bg, light_def_bg,
         "Nord Light and Default Light must produce distinct backgrounds"
@@ -311,6 +337,10 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     assert_ne!(
         light_onedark_bg, light_nord_bg,
         "One Dark Light and Nord Light must produce distinct backgrounds"
+    );
+    assert_ne!(
+        light_onedark_bg, light_def_bg,
+        "One Dark Light and Default Light must produce distinct backgrounds"
     );
 
     // Verify Follow System theme & language selectors plus Terminal Font Size zoom controls

@@ -262,8 +262,7 @@ impl SerialWorkspace {
         bind_workspace_keys_with(&config.keybindings, cx);
         sync_component_theme_and_locale(
             config.theme,
-            config.light_preset,
-            config.dark_preset,
+            config.palette,
             config.lang,
             Some(window),
             cx,
@@ -660,7 +659,7 @@ impl Render for SerialWorkspace {
             self.terminal_capture.update(cx, |_, cx| cx.notify());
         }
 
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let left_col = self.render_left_config_column(cx);
         let center_col = self.render_center_column(window, cx);
         let right_col = self.render_right_presets_column(cx);

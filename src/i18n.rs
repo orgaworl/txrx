@@ -342,8 +342,8 @@ impl I18n {
     pub fn theme_system(self) -> &'static str {
         self.pick("跟随系统", "System")
     }
-    pub fn light_palette_label(self) -> &'static str {
-        self.pick("白天配色", "Light Palette")
+    pub fn color_palette_label(self) -> &'static str {
+        self.pick("主题配色", "Color Palette")
     }
     pub fn palette_default(self) -> &'static str {
         self.pick("默认", "Default")
@@ -391,16 +391,13 @@ impl I18n {
         self.pick("打开设置界面", "Open Settings")
     }
     pub fn theme_mode_label(self) -> &'static str {
-        self.pick("主题模式", "Appearance")
+        self.pick("外观模式", "Appearance")
     }
     pub fn theme_light(self) -> &'static str {
         self.pick("白天", "Light")
     }
     pub fn theme_dark(self) -> &'static str {
         self.pick("夜间", "Dark")
-    }
-    pub fn dark_palette_label(self) -> &'static str {
-        self.pick("夜间配色", "Dark Palette")
     }
     pub fn language_label(self) -> &'static str {
         self.pick("界面语言", "Language")

@@ -4,7 +4,7 @@ use super::{
     ConnectionState, FileTransferStatus, MAX_PAUSED_QUEUE, MAX_SEND_FILE_BYTES, SerialWorkspace,
     WRAP_COLUMN_WIDTH,
 };
-use crate::config::{DarkThemePreset, LightThemePreset, ThemeMode, WorkMode};
+use crate::config::{ThemeMode, ThemePalette, WorkMode};
 use crate::framing::{EntryKind, LogEntry};
 use crate::i18n::{I18n, UiLang};
 use crate::protocol::{
@@ -109,8 +109,7 @@ impl SerialWorkspace {
     pub fn sync_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         sync_component_theme_and_locale(
             self.config.theme,
-            self.config.light_preset,
-            self.config.dark_preset,
+            self.config.palette,
             self.config.lang,
             Some(window),
             cx,
@@ -136,8 +135,7 @@ impl SerialWorkspace {
         self.config.theme = mode;
         sync_component_theme_and_locale(
             self.config.theme,
-            self.config.light_preset,
-            self.config.dark_preset,
+            self.config.palette,
             self.config.lang,
             Some(window),
             cx,
@@ -146,42 +144,16 @@ impl SerialWorkspace {
         cx.notify();
     }
 
-    pub fn set_light_preset(
+    pub fn set_theme_palette(
         &mut self,
-        preset: LightThemePreset,
+        palette: ThemePalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.config.light_preset = preset;
-        if resolve_is_dark(self.config.theme, window.appearance()) {
-            self.config.theme = ThemeMode::Light;
-        }
+        self.config.palette = palette;
         sync_component_theme_and_locale(
             self.config.theme,
-            self.config.light_preset,
-            self.config.dark_preset,
-            self.config.lang,
-            Some(window),
-            cx,
-        );
-        self.persist_config();
-        cx.notify();
-    }
-
-    pub fn set_dark_preset(
-        &mut self,
-        preset: DarkThemePreset,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.config.dark_preset = preset;
-        if !resolve_is_dark(self.config.theme, window.appearance()) {
-            self.config.theme = ThemeMode::Dark;
-        }
-        sync_component_theme_and_locale(
-            self.config.theme,
-            self.config.light_preset,
-            self.config.dark_preset,
+            self.config.palette,
             self.config.lang,
             Some(window),
             cx,
@@ -198,8 +170,7 @@ impl SerialWorkspace {
         self.config.lang = lang;
         sync_component_theme_and_locale(
             self.config.theme,
-            self.config.light_preset,
-            self.config.dark_preset,
+            self.config.palette,
             self.config.lang,
             Some(window),
             cx,

@@ -25,7 +25,7 @@ impl SerialWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let t = self.i18n();
         let ws = cx.entity().downgrade();
         let is_terminal = self.config.work_mode == WorkMode::Terminal;
@@ -244,7 +244,7 @@ impl SerialWorkspace {
     }
 
     pub(super) fn render_search_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let total = self.search_match_count();
         let has_query = !self.search_query.trim().is_empty();
         let badge = if !has_query {
@@ -359,7 +359,7 @@ impl SerialWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let t = self.i18n();
         let term_focused = self.terminal_capture.focus_handle(cx).is_focused(window);
         let show_cursor = term_focused;
@@ -984,7 +984,7 @@ impl SerialWorkspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let t = self.i18n();
         let has_selection = self.selected_terminal_text().is_some();
         let has_clipboard = cx

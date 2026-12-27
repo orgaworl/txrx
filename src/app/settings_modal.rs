@@ -4,9 +4,7 @@ use super::{
     SerialWorkspace, SettingsTab, ShortcutSlot, format_keystroke_display, normalize_binding_spec,
     rebind_workspace_keys,
 };
-use crate::config::{
-    DarkThemePreset, KeybindingsConfig, LightThemePreset, ThemeMode, WorkspaceConfig,
-};
+use crate::config::{KeybindingsConfig, ThemeMode, ThemePalette, WorkspaceConfig};
 use crate::i18n::UiLang;
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
@@ -50,13 +48,12 @@ impl SerialWorkspace {
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let p = SerialPalette::from_cx(cx, self.config.light_preset, self.config.dark_preset);
+        let p = SerialPalette::from_cx(cx, self.config.palette);
         let soft = p.soft_toggle_variant(cx);
         let t = self.i18n();
         let tab = self.settings_tab;
         let theme_mode = self.config.theme;
-        let light_preset = self.config.light_preset;
-        let dark_preset = self.config.dark_preset;
+        let palette = self.config.palette;
         let lang = self.config.lang;
         let font_sz = self.config.terminal_font_size;
         let local_echo = self.config.terminal_local_echo;
@@ -67,10 +64,18 @@ impl SerialWorkspace {
             && normalize_binding_spec(&kb.tx_newline) == "shift-enter";
 
         let body = if tab == SettingsTab::Appearance {
-            let (l_c0, l_c1, l_c2) = match light_preset {
-                LightThemePreset::Default => (rgb(0xFFFFFF), rgb(0x2F6FED), rgb(0x059669)),
-                LightThemePreset::Nord => (rgb(0xECEFF4), rgb(0x5E81AC), rgb(0x5E8C53)),
-                LightThemePreset::OneDark => (rgb(0xFAFAFA), rgb(0x4078F2), rgb(0x50A14F)),
+            let (sw0, sw1, sw2) = if !p.is_dark {
+                match palette {
+                    ThemePalette::Default => (rgb(0xFFFFFF), rgb(0x2F6FED), rgb(0x059669)),
+                    ThemePalette::Nord => (rgb(0xECEFF4), rgb(0x5E81AC), rgb(0x5E8C53)),
+                    ThemePalette::OneDark => (rgb(0xFAFAFA), rgb(0x4078F2), rgb(0x50A14F)),
+                }
+            } else {
+                match palette {
+                    ThemePalette::Default => (rgb(0x181B22), rgb(0x3B82F6), rgb(0x34D399)),
+                    ThemePalette::Nord => (rgb(0x2E3440), rgb(0x5E81AC), rgb(0x88C0D0)),
+                    ThemePalette::OneDark => (rgb(0x282C34), rgb(0x528BFF), rgb(0x98C379)),
+                }
             };
 
             v_flex()
@@ -129,7 +134,7 @@ impl SerialWorkspace {
                                 })),
                         ),
                 )
-                // 2. Light Palette: [Default | Nord | One Dark] with live swatch preview
+                // 2. Color Palette: [Default | Nord | One Dark] (orthogonal 2x3 with Appearance)
                 .child(
                     h_flex()
                         .justify_between()
@@ -142,7 +147,7 @@ impl SerialWorkspace {
                                     div()
                                         .text_color(p.text_primary)
                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(t.light_palette_label()),
+                                        .child(t.color_palette_label()),
                                 )
                                 .child(
                                     h_flex()
@@ -154,142 +159,50 @@ impl SerialWorkspace {
                                                 .rounded(px(4.))
                                                 .border_1()
                                                 .border_color(p.border)
-                                                .bg(l_c0),
+                                                .bg(sw0),
                                         )
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(l_c1))
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(l_c2)),
+                                        .child(div().size(px(8.)).rounded(px(4.)).bg(sw1))
+                                        .child(div().size(px(8.)).rounded(px(4.)).bg(sw2)),
                                 ),
                         )
                         .child(
-                            ButtonGroup::new("set-light-palette")
+                            ButtonGroup::new("set-color-palette")
                                 .xsmall()
                                 .compact()
                                 .child(
-                                    Button::new("set-light-def")
-                                        .debug_selector(|| "btn-light-default".to_string())
+                                    Button::new("set-palette-def")
+                                        .debug_selector(|| "btn-palette-default".to_string())
                                         .label(t.palette_default())
-                                        .when(light_preset == LightThemePreset::Default, |b| {
-                                            b.custom(soft)
-                                        })
-                                        .when(light_preset != LightThemePreset::Default, |b| {
-                                            b.outline()
-                                        }),
+                                        .when(palette == ThemePalette::Default, |b| b.custom(soft))
+                                        .when(palette != ThemePalette::Default, |b| b.outline()),
                                 )
                                 .child(
-                                    Button::new("set-light-nord")
-                                        .debug_selector(|| "btn-light-nord".to_string())
-                                        .label(LightThemePreset::Nord.label())
-                                        .when(light_preset == LightThemePreset::Nord, |b| {
-                                            b.custom(soft)
-                                        })
-                                        .when(light_preset != LightThemePreset::Nord, |b| {
-                                            b.outline()
-                                        }),
+                                    Button::new("set-palette-nord")
+                                        .debug_selector(|| "btn-palette-nord".to_string())
+                                        .label(ThemePalette::Nord.label())
+                                        .when(palette == ThemePalette::Nord, |b| b.custom(soft))
+                                        .when(palette != ThemePalette::Nord, |b| b.outline()),
                                 )
                                 .child(
-                                    Button::new("set-light-onedark")
-                                        .debug_selector(|| "btn-light-onedark".to_string())
-                                        .label(LightThemePreset::OneDark.label())
-                                        .when(light_preset == LightThemePreset::OneDark, |b| {
-                                            b.custom(soft)
-                                        })
-                                        .when(light_preset != LightThemePreset::OneDark, |b| {
-                                            b.outline()
-                                        }),
+                                    Button::new("set-palette-onedark")
+                                        .debug_selector(|| "btn-palette-onedark".to_string())
+                                        .label(ThemePalette::OneDark.label())
+                                        .when(palette == ThemePalette::OneDark, |b| b.custom(soft))
+                                        .when(palette != ThemePalette::OneDark, |b| b.outline()),
                                 )
                                 .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
                                     if let Some(&ix) = ixs.first() {
-                                        let preset = match ix {
-                                            1 => LightThemePreset::Nord,
-                                            2 => LightThemePreset::OneDark,
-                                            _ => LightThemePreset::Default,
+                                        let next = match ix {
+                                            1 => ThemePalette::Nord,
+                                            2 => ThemePalette::OneDark,
+                                            _ => ThemePalette::Default,
                                         };
-                                        this.set_light_preset(preset, window, cx);
+                                        this.set_theme_palette(next, window, cx);
                                     }
                                 })),
                         ),
                 )
-                // 3. Dark Palette: [Nord | One Dark] with subtle color swatches
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_color(p.text_primary)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(t.dark_palette_label()),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(
-                                            if dark_preset == DarkThemePreset::Nord {
-                                                rgb(0x2E3440)
-                                            } else {
-                                                rgb(0x282C34)
-                                            },
-                                        ))
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(
-                                            if dark_preset == DarkThemePreset::Nord {
-                                                rgb(0x5E81AC)
-                                            } else {
-                                                rgb(0x528BFF)
-                                            },
-                                        ))
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(
-                                            if dark_preset == DarkThemePreset::Nord {
-                                                rgb(0x88C0D0)
-                                            } else {
-                                                rgb(0x98C379)
-                                            },
-                                        )),
-                                ),
-                        )
-                        .child(
-                            ButtonGroup::new("set-dark-palette")
-                                .xsmall()
-                                .compact()
-                                .child(
-                                    Button::new("set-nord")
-                                        .debug_selector(|| "btn-dark-nord".to_string())
-                                        .label(DarkThemePreset::Nord.label())
-                                        .when(dark_preset == DarkThemePreset::Nord, |b| {
-                                            b.custom(soft)
-                                        })
-                                        .when(dark_preset != DarkThemePreset::Nord, |b| {
-                                            b.outline()
-                                        }),
-                                )
-                                .child(
-                                    Button::new("set-onedark")
-                                        .debug_selector(|| "btn-dark-onedark".to_string())
-                                        .label(DarkThemePreset::OneDark.label())
-                                        .when(dark_preset == DarkThemePreset::OneDark, |b| {
-                                            b.custom(soft)
-                                        })
-                                        .when(dark_preset != DarkThemePreset::OneDark, |b| {
-                                            b.outline()
-                                        }),
-                                )
-                                .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
-                                    if let Some(&ix) = ixs.first() {
-                                        let preset = if ix == 1 {
-                                            DarkThemePreset::OneDark
-                                        } else {
-                                            DarkThemePreset::Nord
-                                        };
-                                        this.set_dark_preset(preset, window, cx);
-                                    }
-                                })),
-                        ),
-                )
-                // 4. Language: [Follow System | 中文 | EN]
+                // 3. Language: [Follow System | 中文 | EN]
                 .child(
                     h_flex()
                         .justify_between()

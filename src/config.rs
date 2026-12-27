@@ -162,40 +162,22 @@ impl ThemeMode {
     }
 }
 
-/// Light mode color palette preset selectable in Settings (`Default`, `Nord`, or `One Dark`).
+/// Unified color palette family applied orthogonally to both Light and Dark modes
+/// (`2 appearance modes × 3 palettes = 6 complete themes`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum LightThemePreset {
+pub enum ThemePalette {
     #[default]
     Default,
     Nord,
     OneDark,
 }
 
-impl LightThemePreset {
+impl ThemePalette {
     pub const ALL: [Self; 3] = [Self::Default, Self::Nord, Self::OneDark];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Default => "Default",
-            Self::Nord => "Nord",
-            Self::OneDark => "One Dark",
-        }
-    }
-}
-
-/// Dark mode color palette preset selectable in Settings (`Nord` or `One Dark`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum DarkThemePreset {
-    #[default]
-    Nord,
-    OneDark,
-}
-
-impl DarkThemePreset {
-    pub const ALL: [Self; 2] = [Self::Nord, Self::OneDark];
-
-    pub fn label(self) -> &'static str {
-        match self {
             Self::Nord => "Nord",
             Self::OneDark => "One Dark",
         }
@@ -454,8 +436,7 @@ pub struct WorkspaceConfig {
     pub file_chunk_size: usize,
     pub file_chunk_delay_ms: u64,
     pub theme: ThemeMode,
-    pub light_preset: LightThemePreset,
-    pub dark_preset: DarkThemePreset,
+    pub palette: ThemePalette,
     pub terminal_font_size: u8,
     pub window_width: u32,
     pub window_height: u32,
@@ -489,8 +470,7 @@ impl Default for WorkspaceConfig {
             file_chunk_size: 256,
             file_chunk_delay_ms: 5,
             theme: ThemeMode::System,
-            light_preset: LightThemePreset::Default,
-            dark_preset: DarkThemePreset::Nord,
+            palette: ThemePalette::Default,
             terminal_font_size: 12,
             window_width: 1120,
             window_height: 680,
