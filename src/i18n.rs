@@ -166,10 +166,10 @@ impl I18n {
         self.pick("TTY+HEX", "TTY+HEX")
     }
     pub fn colorize_rx_tx(self) -> &'static str {
-        self.pick("颜色区分收发 (RX/TX)", "Colorize RX / TX")
+        self.pick("区分收发 (RX/TX)", "Colorize RX / TX")
     }
     pub fn colorize_short(self) -> &'static str {
-        self.pick("收发着色", "RX/TX")
+        self.pick("区分收发", "RX/TX")
     }
     pub fn search_placeholder(self) -> &'static str {
         self.pick("搜索日志关键词 / HEX...", "Search log / HEX...")

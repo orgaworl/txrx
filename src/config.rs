@@ -577,6 +577,7 @@ impl WorkspaceConfig {
         }
         self.file_chunk_size = self.file_chunk_size.clamp(16, 16_384);
         self.file_chunk_delay_ms = self.file_chunk_delay_ms.min(5_000);
+        self.auto_scroll = true;
         self.keybindings.sanitize();
         if self.tx_history.len() > MAX_TX_HISTORY {
             self.tx_history.truncate(MAX_TX_HISTORY);

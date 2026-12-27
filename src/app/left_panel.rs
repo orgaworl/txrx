@@ -724,22 +724,6 @@ impl SerialWorkspace {
                                             })),
                                     )
                                     .child(
-                                        Button::new("tog-follow")
-                                            .xsmall()
-                                            .compact()
-                                            .when(self.config.auto_scroll, |b| b.custom(soft))
-                                            .when(!self.config.auto_scroll, |b| b.outline())
-                                            .label(t.follow())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.auto_scroll = !this.config.auto_scroll;
-                                                if this.config.auto_scroll {
-                                                    this.scroll_terminal_to_bottom();
-                                                }
-                                                this.persist_config();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
                                         Button::new("tog-colorize-rx-tx")
                                             .debug_selector(|| "tog-colorize-rx-tx".to_string())
                                             .xsmall()
