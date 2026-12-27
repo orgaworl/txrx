@@ -327,6 +327,80 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
     ]
 }
 
+/// Customizable keyboard shortcuts persisted in `config.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeybindingsConfig {
+    /// Keystroke in the bottom manual input that transmits the payload (default: `"enter"`).
+    pub tx_send: String,
+    /// Keystroke in the bottom manual input that inserts a newline (default: `"shift-enter"`).
+    pub tx_newline: String,
+    /// Open or close the serial port.
+    pub toggle_connection: String,
+    /// Save current manual input into Right Quick-Send Presets.
+    pub add_to_presets: String,
+    /// Toggle Terminal Mode vs Framed Log Mode.
+    pub switch_work_mode: String,
+    /// Clear terminal screen and log buffer.
+    pub clear_terminal: String,
+    /// Save formatted log to disk.
+    pub export_log: String,
+    /// Focus the bottom manual input box.
+    pub focus_tx: String,
+    /// Rescan hardware serial ports.
+    pub refresh_ports: String,
+    /// Open or close the Settings dialog.
+    pub open_settings: String,
+}
+
+impl Default for KeybindingsConfig {
+    fn default() -> Self {
+        #[cfg(target_os = "macos")]
+        let m = "cmd";
+        #[cfg(not(target_os = "macos"))]
+        let m = "ctrl";
+
+        Self {
+            tx_send: "enter".to_string(),
+            tx_newline: "shift-enter".to_string(),
+            toggle_connection: format!("{m}-d"),
+            add_to_presets: format!("{m}-b"),
+            switch_work_mode: format!("{m}-t"),
+            clear_terminal: format!("{m}-k"),
+            export_log: format!("{m}-s"),
+            focus_tx: format!("{m}-l"),
+            refresh_ports: format!("{m}-r"),
+            open_settings: format!("{m}-,"),
+        }
+    }
+}
+
+impl KeybindingsConfig {
+    /// Ensures no shortcut field is empty after loading user JSON.
+    pub fn sanitize(&mut self) {
+        let def = Self::default();
+        for (slot, fallback) in [
+            (&mut self.tx_send, def.tx_send),
+            (&mut self.tx_newline, def.tx_newline),
+            (&mut self.toggle_connection, def.toggle_connection),
+            (&mut self.add_to_presets, def.add_to_presets),
+            (&mut self.switch_work_mode, def.switch_work_mode),
+            (&mut self.clear_terminal, def.clear_terminal),
+            (&mut self.export_log, def.export_log),
+            (&mut self.focus_tx, def.focus_tx),
+            (&mut self.refresh_ports, def.refresh_ports),
+            (&mut self.open_settings, def.open_settings),
+        ] {
+            let trimmed = slot.trim().to_ascii_lowercase();
+            if trimmed.is_empty() {
+                *slot = fallback;
+            } else {
+                *slot = trimmed;
+            }
+        }
+    }
+}
+
 /// Complete persisted application state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -352,6 +426,7 @@ pub struct WorkspaceConfig {
     pub file_chunk_delay_ms: u64,
     pub theme: ThemeMode,
     pub dark_preset: DarkThemePreset,
+    pub keybindings: KeybindingsConfig,
     pub show_quick_panel: bool,
     pub quick_commands: Vec<QuickCommand>,
     pub tx_history: Vec<String>,
@@ -381,6 +456,7 @@ impl Default for WorkspaceConfig {
             file_chunk_delay_ms: 5,
             theme: ThemeMode::Light,
             dark_preset: DarkThemePreset::Nord,
+            keybindings: KeybindingsConfig::default(),
             show_quick_panel: false,
             quick_commands: default_quick_commands(),
             tx_history: Vec::new(),
@@ -495,6 +571,7 @@ impl WorkspaceConfig {
         }
         self.file_chunk_size = self.file_chunk_size.clamp(16, 16_384);
         self.file_chunk_delay_ms = self.file_chunk_delay_ms.min(5_000);
+        self.keybindings.sanitize();
         if self.tx_history.len() > MAX_TX_HISTORY {
             self.tx_history.truncate(MAX_TX_HISTORY);
         }

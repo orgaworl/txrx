@@ -230,13 +230,14 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     );
     vcx.update(|_, cx| assert!(cx.theme().is_dark()));
 
-    // 2b. Open Settings popover and switch Dark Palette between Nord and One Dark
+    // 2b. Open full Settings modal, switch Dark Palette (Nord / One Dark), and customize a shortcut!
     let settings_btn = vcx.debug_bounds("btn-settings").unwrap();
     vcx.simulate_click(settings_btn.center(), Modifiers::none());
     vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| w.show_settings));
     assert!(
         vcx.debug_bounds("settings-overlay").is_some(),
-        "Settings popover should open when clicking btn-settings"
+        "Settings modal should open when clicking btn-settings"
     );
 
     let onedark_btn = vcx.debug_bounds("btn-dark-onedark").unwrap();
@@ -262,9 +263,50 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         "Nord and One Dark palettes must produce distinct background themes"
     );
 
-    // Close Settings popover via trigger click before resizing
-    vcx.simulate_click(settings_btn.center(), Modifiers::none());
+    // Switch to Shortcuts tab inside Settings modal, verify default Enter/Shift+Enter, record custom shortcut, then reset!
+    let kb_tab = vcx.debug_bounds("tab-settings-shortcuts").unwrap();
+    vcx.simulate_click(kb_tab.center(), Modifiers::none());
     vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.keybindings.tx_send.clone()),
+        "enter"
+    );
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.keybindings.tx_newline.clone()),
+        "shift-enter"
+    );
+
+    let clear_kb_btn = vcx.debug_bounds("kb-btn-clear_terminal").unwrap();
+    vcx.simulate_click(clear_kb_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-shift-x");
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.keybindings.clear_terminal.clone()),
+        "ctrl-shift-x"
+    );
+
+    let reset_kb_btn = vcx.debug_bounds("btn-reset-keybindings").unwrap();
+    vcx.simulate_click(reset_kb_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_ne!(
+        ws.read_with(&vcx, |w, _| w.config.keybindings.clear_terminal.clone()),
+        "ctrl-shift-x"
+    );
+
+    // Close Settings modal via Done button
+    let done_settings = vcx.debug_bounds("btn-done-settings").unwrap();
+    vcx.simulate_click(done_settings.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!ws.read_with(&vcx, |w, _| w.show_settings));
+
+    // Verify "+ Add Preset" sits on Row A toolbar ABOVE the bottom "Send" button
+    let add_preset_b = vcx.debug_bounds("btn-add-preset").unwrap();
+    let send_now_b = vcx.debug_bounds("btn-send-now").unwrap();
+    assert!(
+        add_preset_b.bottom() <= send_now_b.top() + px(4.0),
+        "+ Add Preset button should be on the composer toolbar row above Send: add={add_preset_b:?}, send={send_now_b:?}"
+    );
 
     // 2c. Verify unambiguous Text/HEX mode switching clears invalid-hex flag on plain text
     ws.update_in(&mut vcx, |w, window, cx| {
@@ -563,6 +605,38 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     assert!(
         tty_text.contains("AT") && tty_text.contains("OK"),
         "Real click + simulate_input in Terminal Mode should echo 'AT' and receive 'OK', got: {tty_text:?}"
+    );
+
+    // 1b. Verify multi-line manual composer: Shift+Enter inserts newline without sending, Enter transmits!
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.clear_terminal(cx);
+        w.set_tx_text("AT", window, cx);
+        w.tx_input.update(cx, |i, cx| i.focus(window, cx));
+    });
+    vcx.run_until_parked();
+    let tx_before_shift = ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames);
+    vcx.simulate_keystrokes("shift-enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames),
+        tx_before_shift,
+        "Shift+Enter must insert a newline without transmitting"
+    );
+    assert!(
+        ws.read_with(&vcx, |w, cx| w.tx_input.read(cx).value().contains('\n')),
+        "Shift+Enter must insert '\\n' into the bottom input box"
+    );
+    vcx.simulate_keystrokes("enter");
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames > tx_before_shift) {
+            break;
+        }
+    }
+    assert!(
+        ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames > tx_before_shift),
+        "Pressing Enter in the bottom input box must transmit the payload"
     );
 
     // 2. Switch encoding to GBK and verify genuine 8-byte GBK + CRLF transmission & decoding

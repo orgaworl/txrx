@@ -54,7 +54,7 @@ impl I18n {
         self.pick("终端与显示", "Terminal & View")
     }
     pub fn pins_section_title(self) -> &'static str {
-        self.pick("硬件流控线", "Modem Lines")
+        self.pick("硬件线", "Modem Lines")
     }
     pub fn presets_title(self) -> &'static str {
         self.pick("快捷发送", "Quick Send")
@@ -113,7 +113,7 @@ impl I18n {
         self.pick("流控", "Flow")
     }
     pub fn auto_reconnect(self) -> &'static str {
-        self.pick("断线自动重连", "Auto-Reconnect")
+        self.pick("自动重连", "Auto-Reconnect")
     }
     pub fn send_break(self) -> &'static str {
         self.pick("BREAK", "BREAK")
@@ -200,22 +200,73 @@ impl I18n {
 
     // Center bottom manual send panel
     pub fn tx_ascii_placeholder(self) -> &'static str {
-        self.pick(
-            "输入发送内容（Enter 发送，↑/↓ 历史，⌘B/Ctrl+B 存入右侧快捷）...",
-            "Enter payload (Enter to send, Up/Down history, Cmd/Ctrl+B add preset)...",
-        )
+        self.pick("输入发送内容...", "Enter payload...")
     }
     pub fn tx_hex_placeholder(self) -> &'static str {
         self.pick(
-            "输入十六进制字节，如 01 03 00 00 00 02（⌘B/Ctrl+B 存入右侧快捷）...",
-            "Enter HEX bytes, e.g. 01 03 00 00 00 02 (Cmd/Ctrl+B add preset)...",
+            "输入十六进制，如 01 03 00 00...",
+            "Enter HEX bytes, e.g. 01 03 00 00...",
         )
+    }
+    pub fn status_closed(self) -> &'static str {
+        self.pick("已断开", "Closed")
+    }
+    pub fn status_connected(self) -> &'static str {
+        self.pick("已连接", "Connected")
     }
     pub fn add_to_presets(self) -> &'static str {
         self.pick("加入快捷", "Add Preset")
     }
     pub fn settings_title(self) -> &'static str {
-        self.pick("外观与设置", "Settings")
+        self.pick("设置", "Settings")
+    }
+    pub fn settings_tab_appearance(self) -> &'static str {
+        self.pick("主题与常规", "Appearance")
+    }
+    pub fn settings_tab_shortcuts(self) -> &'static str {
+        self.pick("快捷键", "Shortcuts")
+    }
+    pub fn shortcuts_hint(self) -> &'static str {
+        self.pick(
+            "点击右侧按键栏后按下新组合键即可修改（Esc 取消）",
+            "Click any keycap button and press a new shortcut (Esc to cancel)",
+        )
+    }
+    pub fn press_keys_prompt(self) -> &'static str {
+        self.pick("请按键...", "Press keys...")
+    }
+    pub fn reset_defaults(self) -> &'static str {
+        self.pick("恢复默认", "Reset Defaults")
+    }
+    pub fn kb_tx_send(self) -> &'static str {
+        self.pick("输入框发送", "Send Input")
+    }
+    pub fn kb_tx_newline(self) -> &'static str {
+        self.pick("输入框换行", "Insert Newline")
+    }
+    pub fn kb_toggle_connection(self) -> &'static str {
+        self.pick("打开 / 关闭串口", "Open / Close Port")
+    }
+    pub fn kb_add_to_presets(self) -> &'static str {
+        self.pick("加入快捷发送", "Add to Quick Presets")
+    }
+    pub fn kb_switch_work_mode(self) -> &'static str {
+        self.pick("切换终端 / 分帧模式", "Switch Terminal / Framed")
+    }
+    pub fn kb_clear_terminal(self) -> &'static str {
+        self.pick("清空终端与日志", "Clear Terminal")
+    }
+    pub fn kb_export_log(self) -> &'static str {
+        self.pick("保存日志", "Save Log")
+    }
+    pub fn kb_focus_tx(self) -> &'static str {
+        self.pick("聚焦发送输入框", "Focus Send Input")
+    }
+    pub fn kb_refresh_ports(self) -> &'static str {
+        self.pick("刷新串口列表", "Refresh Ports")
+    }
+    pub fn kb_open_settings(self) -> &'static str {
+        self.pick("打开设置界面", "Open Settings")
     }
     pub fn theme_mode_label(self) -> &'static str {
         self.pick("主题模式", "Appearance")

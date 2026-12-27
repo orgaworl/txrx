@@ -3,6 +3,7 @@
 use crate::config::{DarkThemePreset, ThemeMode};
 use crate::i18n::UiLang;
 use gpui::{App, Hsla, Window, px, rgb, rgba};
+use gpui_component::button::ButtonCustomVariant;
 use gpui_component::{ActiveTheme, Theme, ThemeMode as ComponentThemeMode};
 
 /// Platform-optimal monospace font stack for HEX dumps and UART terminal output.
@@ -157,6 +158,8 @@ pub fn sync_component_theme_and_locale(
 /// Semantic UART terminal colors derived from the active `gpui-component` theme.
 #[derive(Debug, Clone, Copy)]
 pub struct SerialPalette {
+    pub is_dark: bool,
+    pub dark_preset: DarkThemePreset,
     pub bg_app: Hsla,
     pub bg_header: Hsla,
     pub bg_panel: Hsla,
@@ -190,6 +193,8 @@ impl SerialPalette {
         };
 
         Self {
+            is_dark,
+            dark_preset,
             bg_app: t.background,
             bg_header: t.title_bar,
             bg_panel: t.secondary,
@@ -211,6 +216,35 @@ impl SerialPalette {
             success: t.success,
             warning: t.warning,
             danger: t.danger,
+        }
+    }
+
+    /// Subtle, calm active style for secondary option toggles (Data/Parity/Stop/Flow,
+    /// Manual/Timer, Terminal/Framed, Text/HEX) so primary CTAs (`Open Port`, `Send`) stand out.
+    pub fn soft_toggle_variant(&self, cx: &App) -> ButtonCustomVariant {
+        if !self.is_dark {
+            // Soft cool slate-blue tint in Daylight mode — clear active state without bright blue clutter
+            ButtonCustomVariant::new(cx)
+                .color(rgb(0xE6ECF5).into())
+                .foreground(rgb(0x233B66).into())
+                .border(rgb(0xBFCDE0).into())
+                .hover(rgb(0xDCE4F0).into())
+                .active(rgb(0xD0DCEB).into())
+        } else {
+            match self.dark_preset {
+                DarkThemePreset::Nord => ButtonCustomVariant::new(cx)
+                    .color(rgb(0x434C5E).into())
+                    .foreground(rgb(0xECEFF4).into())
+                    .border(rgb(0x5E81AC).into())
+                    .hover(rgb(0x4C566A).into())
+                    .active(rgb(0x4C566A).into()),
+                DarkThemePreset::OneDark => ButtonCustomVariant::new(cx)
+                    .color(rgb(0x323844).into())
+                    .foreground(rgb(0xE5E9F0).into())
+                    .border(rgb(0x4D5668).into())
+                    .hover(rgb(0x3A4150).into())
+                    .active(rgb(0x3A4150).into()),
+            }
         }
     }
 }

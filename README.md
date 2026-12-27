@@ -20,8 +20,8 @@ It organizes serial & display configuration on the **left**, an interactive **VT
 
 ## Highlights
 
-* **Three-Column Resizable Workbench (`gpui-component`)** — Cleanly partitioned into draggable **Left Serial & Display Config**, **Center Terminal + Manual Composer**, and **Right Quick-Send Presets** panels. Built on `gpui-component` (`Input`, `Resizable`, `Popover`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with a Daylight Steel Blue default theme, selectable **Nord** & **One Dark** dark palettes in **Settings**, and instant **Light / Dark** & **Chinese / English (`中文` / `EN`)** runtime switching.
-* **Interactive Terminal + Manual Composer** — Opens directly in **Terminal Mode** (live keystrokes, `\r` carriage-return overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys, or toggle to **Framed Log Mode** with millisecond timestamps & HEX/Mixed inspector), paired with a dedicated bottom manual input panel that saves any payload into the right-hand presets in one click (`+ Add Preset`) or via **`Cmd-B` / `Ctrl-B`**.
+* **Three-Column Resizable Workbench (`gpui-component`)** — Cleanly partitioned into draggable **Left Serial & Display Config**, **Center Terminal + Manual Composer**, and **Right Quick-Send Presets** panels. Built on `gpui-component` (`Input`, `Resizable`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with a calm Daylight default theme, selectable **Nord** & **One Dark** dark palettes, **customizable keyboard shortcuts** in **Settings** (`Cmd/Ctrl-,`), and instant **Light / Dark** & **Chinese / English (`中文` / `EN`)** runtime switching.
+* **Interactive Terminal + Multi-Line Composer** — Opens directly in **Terminal Mode** (live keystrokes, `\r` carriage-return overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys, or toggle to **Framed Log Mode** with millisecond timestamps & HEX/Mixed inspector), paired with an auto-growing manual input panel (`Enter` to send, `Shift+Enter` for newline, customizable in Settings) and one-click **`+ Add Preset`** (`Cmd-B` / `Ctrl-B`).
 * **Per-Preset Manual & Periodic Auto-Send** — Every quick-send preset card in the right column supports in-place editing and can run in **Manual** one-shot mode (`Send`) or **Periodic Timer** mode (`10 ms` – `3600 s`, `Start` / `Stop`), allowing multiple independent periodic polling or heartbeat timers concurrently.
 * **Multi-Encoding Engine** — First-class RX decoding and TX encoding across 10 character sets: `UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, and `UTF-16BE`.
 * **Blazingly Fast & Memory-Safe** — Rendered at 120 FPS on Metal, DirectX, and Vulkan/Wayland/X11 with a virtualized list (`10,000` frames / `16 MiB` ring-buffer cap), built-in `loopback://virtual` simulator, macOS `socat`/QEMU PTY compatibility, log saving (`.log` & `.bin`), chunked file streaming, and hot-plug auto-reconnect.
@@ -165,13 +165,15 @@ The selected encoding applies symmetrically to **incoming RX decoding**, **outgo
 
 ## Key Bindings
 
-| Keystroke (macOS) | Keystroke (Windows / Linux) | Action |
+| Keystroke (macOS) | Keystroke (Windows / Linux) | Action (Customizable in Settings) |
 | :--- | :--- | :--- |
+| `Enter` | `Enter` | Transmit manual input payload (or send EOL in Terminal) |
+| `Shift-Enter` | `Shift-Enter` | Insert newline in the bottom manual input box |
+| `Cmd-,` | `Ctrl-,` | Open Settings (Themes, Nord / One Dark, Shortcuts) |
 | `Cmd-D` | `Ctrl-D` | Open or close the serial port |
 | `Cmd-B` | `Ctrl-B` | Save current manual input payload to Right Quick-Send Presets |
 | `Cmd-T` | `Ctrl-T` | Switch between Terminal Mode and Framed Log Mode |
-| `Enter` / `Cmd-Enter` | `Enter` / `Ctrl-Enter` | Transmit manual input payload or send EOL (Terminal) |
-| `Up` / `Down` | `Up` / `Down` | Recall TX history (manual input) or send ANSI arrows (Terminal) |
+| `Up` / `Down` | `Up` / `Down` | Recall TX history (single-line input) or send ANSI arrows (Terminal) |
 | `Cmd-K` | `Ctrl-K` | Clear terminal screen and log buffer |
 | `Cmd-F` | `Ctrl-F` | Focus the live frame filter input |
 | `Cmd-L` | `Ctrl-L` | Focus the bottom manual TX input |

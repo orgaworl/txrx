@@ -9,8 +9,9 @@ use gpui::{
 };
 use gpui_component::Root;
 use gpui_serial::app::{
-    AddComposerToPresets, ClearTerminal, ExportTextLog, QuitApp, RefreshPortList, SerialWorkspace,
-    SwitchWorkMode, ToggleConnection, ToggleLanguage, ToggleThemeMode, bind_workspace_keys,
+    AddComposerToPresets, ClearTerminal, ExportTextLog, OpenSettings, QuitApp, RefreshPortList,
+    SerialWorkspace, SwitchWorkMode, ToggleConnection, ToggleLanguage, ToggleThemeMode,
+    bind_workspace_keys,
 };
 use gpui_serial::config::WorkMode;
 
@@ -28,7 +29,11 @@ fn main() {
             cx.set_menus(vec![
                 Menu {
                     name: "GPUI Serial".into(),
-                    items: vec![MenuItem::action("Quit GPUI Serial", QuitApp)],
+                    items: vec![
+                        MenuItem::action("Settings...", OpenSettings),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit GPUI Serial", QuitApp),
+                    ],
                 },
                 Menu {
                     name: "Port".into(),
