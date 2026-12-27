@@ -56,6 +56,7 @@ pub fn detect_system_lang() -> UiLang {
 
         #[cfg(target_os = "windows")]
         {
+            #[link(name = "kernel32")]
             unsafe extern "system" {
                 fn GetUserDefaultUILanguage() -> u16;
             }
