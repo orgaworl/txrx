@@ -1,4 +1,4 @@
-//! Bilingual (Chinese / English) runtime localization strings for the compact UI.
+//! Bilingual (Chinese / English) runtime localization strings for the 3-column workbench UI.
 
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,7 @@ impl UiLang {
         }
     }
 
-    /// Label shown on the language switch button (displays target or active language compactly).
+    /// Label shown on the language switch button.
     pub fn switch_label(self) -> &'static str {
         match self {
             Self::Zh => "EN",
@@ -46,30 +46,53 @@ impl I18n {
         }
     }
 
-    // Top bar
+    // Column titles
+    pub fn config_title(self) -> &'static str {
+        self.pick("串口配置", "Serial Config")
+    }
+    pub fn view_section_title(self) -> &'static str {
+        self.pick("终端与显示", "Terminal & View")
+    }
+    pub fn pins_section_title(self) -> &'static str {
+        self.pick("硬件流控线", "Modem Lines")
+    }
+    pub fn presets_title(self) -> &'static str {
+        self.pick("快捷发送", "Quick Send")
+    }
+    pub fn manual_send_title(self) -> &'static str {
+        self.pick("手动发送", "Manual Input")
+    }
+
+    // Left config column
+    pub fn port_label(self) -> &'static str {
+        self.pick("端口", "Port")
+    }
+    pub fn baud_label(self) -> &'static str {
+        self.pick("波特率", "Baud")
+    }
+    pub fn encoding_label(self) -> &'static str {
+        self.pick("编码", "Charset")
+    }
+    pub fn framing_label(self) -> &'static str {
+        self.pick("分帧", "Framing")
+    }
     pub fn open(self) -> &'static str {
-        self.pick("打开", "Open")
+        self.pick("打开串口", "Open Port")
     }
     pub fn close(self) -> &'static str {
-        self.pick("关闭", "Close")
+        self.pick("关闭串口", "Close Port")
     }
     pub fn connecting(self) -> &'static str {
-        self.pick("连接中", "Opening")
+        self.pick("连接中...", "Opening...")
     }
     pub fn cancel_reconnect(self) -> &'static str {
-        self.pick("取消重连", "Cancel")
+        self.pick("取消重连", "Cancel Retry")
     }
     pub fn mode_direct(self) -> &'static str {
-        self.pick("直接发送", "Direct")
+        self.pick("分帧日志", "Framed")
     }
     pub fn mode_terminal(self) -> &'static str {
-        self.pick("终端", "Terminal")
-    }
-    pub fn theme_light(self) -> &'static str {
-        self.pick("白天", "Light")
-    }
-    pub fn theme_dark(self) -> &'static str {
-        self.pick("夜间", "Dark")
+        self.pick("终端模式", "Terminal")
     }
     pub fn port_placeholder(self) -> &'static str {
         self.pick("串口路径 / COMx", "Port / COMx")
@@ -77,8 +100,6 @@ impl I18n {
     pub fn baud_placeholder(self) -> &'static str {
         self.pick("波特率", "Baud")
     }
-
-    // Serial config popover (8N1)
     pub fn data_bits(self) -> &'static str {
         self.pick("数据位", "Data")
     }
@@ -95,10 +116,10 @@ impl I18n {
         self.pick("断线自动重连", "Auto-Reconnect")
     }
     pub fn send_break(self) -> &'static str {
-        self.pick("发送 BREAK", "Send BREAK")
+        self.pick("BREAK", "BREAK")
     }
 
-    // Sub-toolbar
+    // Center terminal & toolbar
     pub fn view_text(self) -> &'static str {
         self.pick("文本", "Text")
     }
@@ -107,9 +128,6 @@ impl I18n {
     }
     pub fn time(self) -> &'static str {
         self.pick("时间", "Time")
-    }
-    pub fn dir(self) -> &'static str {
-        self.pick("收发", "Dir")
     }
     pub fn wrap(self) -> &'static str {
         self.pick("换行", "Wrap")
@@ -128,9 +146,6 @@ impl I18n {
     }
     pub fn filter_placeholder(self) -> &'static str {
         self.pick("过滤...", "Filter...")
-    }
-    pub fn macros(self) -> &'static str {
-        self.pick("快捷", "Macros")
     }
     pub fn copy(self) -> &'static str {
         self.pick("复制", "Copy")
@@ -151,8 +166,8 @@ impl I18n {
     // Viewport empty hints
     pub fn empty_offline(self) -> &'static str {
         self.pick(
-            "未连接串口 — 选择顶部端口（或 loopback://virtual）点击「打开」",
-            "Offline — select a port (or loopback://virtual) and click Open",
+            "未连接串口 — 在左侧选择端口（或 loopback://virtual）并点击「打开串口」",
+            "Offline — select a port on the left (or loopback://virtual) and click Open Port",
         )
     }
     pub fn empty_online_direct(self) -> &'static str {
@@ -163,41 +178,39 @@ impl I18n {
     }
     pub fn empty_online_terminal(self) -> &'static str {
         self.pick(
-            "终端模式就绪 — 点击此处直接按键输入并实时发送至串口",
-            "Terminal ready — click here and type directly to transmit live",
+            "终端模式已连接 — 点击此处可直接按键交互，或使用下方输入框发送",
+            "Terminal connected — click here to type live, or send from the input box below",
         )
     }
     pub fn empty_no_match(self) -> &'static str {
         self.pick("无匹配帧", "No matching frames")
     }
 
-    // Bottom send & timer bar
+    // Center bottom manual send panel
     pub fn tx_ascii_placeholder(self) -> &'static str {
         self.pick(
-            "输入发送文本（Enter 发送，↑/↓ 历史）...",
-            "Enter text to send (Enter to transmit, Up/Down history)...",
+            "输入发送内容（Enter 发送，↑/↓ 历史，⌘B/Ctrl+B 存入右侧快捷）...",
+            "Enter payload (Enter to send, Up/Down history, Cmd/Ctrl+B add preset)...",
         )
     }
     pub fn tx_hex_placeholder(self) -> &'static str {
         self.pick(
-            "输入十六进制字节，如 01 03 00 00 00 02...",
-            "Enter HEX bytes, e.g. 01 03 00 00 00 02...",
+            "输入十六进制字节，如 01 03 00 00 00 02（⌘B/Ctrl+B 存入右侧快捷）...",
+            "Enter HEX bytes, e.g. 01 03 00 00 00 02 (Cmd/Ctrl+B add preset)...",
         )
+    }
+    pub fn add_to_presets(self) -> &'static str {
+        if cfg!(target_os = "macos") {
+            self.pick("存入快捷 ⌘B", "Add Preset ⌘B")
+        } else {
+            self.pick("存入快捷 ^B", "Add Preset ^B")
+        }
     }
     pub fn timer_loop(self) -> &'static str {
         self.pick("定时", "Loop")
     }
     pub fn escapes(self) -> &'static str {
         self.pick("转义 (\\r \\n \\xHH)", "Escapes (\\r \\n \\xHH)")
-    }
-    pub fn history(self) -> &'static str {
-        self.pick("历史", "Hist")
-    }
-    pub fn send_file(self) -> &'static str {
-        self.pick("文件", "File")
-    }
-    pub fn cancel(self) -> &'static str {
-        self.pick("取消", "Cancel")
     }
     pub fn send(self) -> &'static str {
         self.pick("发送", "Send")
@@ -208,8 +221,34 @@ impl I18n {
     pub fn ready(self) -> &'static str {
         self.pick("就绪", "Ready")
     }
-    pub fn new_macro(self) -> &'static str {
-        self.pick("+ 新建", "+ New")
+
+    // Right quick-send presets column
+    pub fn new_preset(self) -> &'static str {
+        self.pick("新建", "New")
+    }
+    pub fn manual_short(self) -> &'static str {
+        self.pick("手动", "Manual")
+    }
+    pub fn periodic_short(self) -> &'static str {
+        self.pick("定时", "Timer")
+    }
+    pub fn start_timer(self) -> &'static str {
+        self.pick("启动", "Start")
+    }
+    pub fn stop_timer(self) -> &'static str {
+        self.pick("停止", "Stop")
+    }
+    pub fn preset_name_placeholder(self) -> &'static str {
+        self.pick("预设名称", "Preset name")
+    }
+    pub fn preset_payload_placeholder(self) -> &'static str {
+        self.pick("发送内容 / HEX", "Payload / HEX")
+    }
+    pub fn empty_presets(self) -> &'static str {
+        self.pick(
+            "暂无快捷指令 — 点击右上角「新建」或在下方输入框按 ⌘B/Ctrl+B 添加",
+            "No presets yet — click New or press Cmd/Ctrl+B in the input box",
+        )
     }
     pub fn done(self) -> &'static str {
         self.pick("完成", "Done")

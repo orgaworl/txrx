@@ -44,18 +44,22 @@ pub fn sync_component_theme_and_locale(
         ThemeMode::Light => {
             theme.background = rgb(0xFFFFFF).into();
             theme.foreground = rgb(0x18181B).into();
-            theme.title_bar = rgb(0xF4F5F8).into();
-            theme.tab_bar = rgb(0xE8EBF0).into();
-            theme.secondary = rgb(0xF4F5F8).into();
+            theme.title_bar = rgb(0xF3F4F7).into();
+            theme.tab_bar = rgb(0xDFE3EC).into();
+            theme.tab_active = rgb(0xFFFFFF).into();
+            theme.tab_active_foreground = rgb(0x111827).into();
+            theme.secondary = rgb(0xF6F7F9).into();
             theme.border = rgb(0xDCE0E8).into();
-            theme.input = rgb(0xD4D8E1).into();
+            theme.input = rgb(0xD0D5DF).into();
         }
         ThemeMode::Dark => {
             theme.background = rgb(0x111214).into();
             theme.foreground = rgb(0xECEEF2).into();
             theme.title_bar = rgb(0x16171B).into();
-            theme.tab_bar = rgb(0x1E2026).into();
-            theme.secondary = rgb(0x1C1E24).into();
+            theme.tab_bar = rgb(0x1F2229).into();
+            theme.tab_active = rgb(0x2D313B).into();
+            theme.tab_active_foreground = rgb(0xFFFFFF).into();
+            theme.secondary = rgb(0x181A1F).into();
             theme.border = rgb(0x2B2E36).into();
             theme.input = rgb(0x323640).into();
         }

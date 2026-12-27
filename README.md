@@ -8,23 +8,23 @@
 [![Rust](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](Cargo.toml)
 [![UI: gpui-component](https://img.shields.io/badge/UI-gpui--component-18181B.svg)](https://github.com/longbridge/gpui-component)
 
-`gpui-serial` is a compact, daylight-first, GPU-accelerated serial port debugging assistant.
+`gpui-serial` is a three-column, daylight-first, GPU-accelerated serial port debugging workbench.
 
 </div>
 
-It combines an interactive **VT100/ANSI TTY Terminal Mode** and a framed **Direct Send Packet Mode** into a single sidebar-free desktop window for **macOS**, **Linux**, and **Windows**—built in Rust with Zed's [GPUI](https://gpui.rs) engine and Longbridge's [`gpui-component`](https://github.com/longbridge/gpui-component) UI kit.
+It organizes serial & display configuration on the **left**, an interactive **VT100/ANSI Terminal** plus **Manual Input & Send** composer in the **center**, and a **Quick-Send Presets** sidebar (supporting per-item **Manual** and **Periodic Timer** transmission) on the **right**—built in Rust for **macOS**, **Linux**, and **Windows** with Zed's [GPUI](https://gpui.rs) engine and Longbridge's [`gpui-component`](https://github.com/longbridge/gpui-component) UI kit.
 
 <p align="center">
-  <img src="assets/preview.svg" alt="gpui-serial compact daylight UI preview" width="920">
+  <img src="assets/preview.svg" alt="gpui-serial three-column daylight workbench preview" width="980">
 </p>
 
 ## Highlights
 
-* **Compact & Daylight-First (`gpui-component`)** — Built on `gpui-component` (`Input`, `TabBar`, `Popover`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with zero permanent sidebars and only `118 px` of total chrome height. Defaults to a crisp daylight theme with instant **Light / Dark** and **Chinese / English (`中文` / `EN`)** runtime switching.
-* **Dual Operating Modes** — Switch seamlessly between **Direct Send Mode** (packet framing, checksum/CRC appending, periodic timer) and **Terminal Mode** (live keystroke-by-keystroke UART transmission, `\r` overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys).
+* **Three-Column Engineering Workbench (`gpui-component`)** — Cleanly partitioned into **Left Serial & Display Config**, **Center Terminal + Manual Composer**, and **Right Quick-Send Presets**. Built on `gpui-component` (`Input`, `TabBar`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) in a crisp Daylight default theme with instant **Light / Dark** and **Chinese / English (`中文` / `EN`)** runtime switching.
+* **Interactive Terminal + Manual Composer** — Opens directly in **Terminal Mode** (live keystrokes, `\r` carriage-return overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys, or toggle to **Framed Log Mode** with millisecond timestamps & HEX/Mixed inspector), paired with a dedicated bottom manual input panel that saves any payload into the right-hand presets in one click or via **`Cmd-B` / `Ctrl-B`**.
+* **Per-Preset Manual & Periodic Auto-Send** — Every quick-send preset card in the right column can run in **Manual** one-shot mode (`Send`) or **Periodic Timer** mode (`10 ms` – `3600 s`, `Start` / `Stop`), allowing multiple independent periodic polling or heartbeat timers concurrently.
 * **Multi-Encoding Engine** — First-class RX decoding and TX encoding across 10 character sets: `UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, and `UTF-16BE`.
-* **Blazingly Fast & Memory-Safe** — Rendered at 120 FPS on Metal, DirectX, and Vulkan/Wayland/X11 with a virtualized list (`10,000` frames / `16 MiB` ring-buffer cap) and a deadlock-free background I/O worker.
-* **Batteries-Included** — Built-in `loopback://virtual` UART simulator, automatic macOS `socat` / QEMU PTY compatibility, periodic auto-send (`10 ms` – `3600 s`), log saving (`.log` & `.bin`), chunked file streaming, and hot-plug auto-reconnect.
+* **Blazingly Fast & Memory-Safe** — Rendered at 120 FPS on Metal, DirectX, and Vulkan/Wayland/X11 with a virtualized list (`10,000` frames / `16 MiB` ring-buffer cap), built-in `loopback://virtual` simulator, macOS `socat`/QEMU PTY compatibility, log saving (`.log` & `.bin`), chunked file streaming, and hot-plug auto-reconnect.
 
 ## Table of Contents
 
@@ -36,11 +36,11 @@ It combines an interactive **VT100/ANSI TTY Terminal Mode** and a framed **Direc
   * [Linux Serial Port Permissions](#linux-serial-port-permissions)
 * [Upgrading](#upgrading)
 * [Usage](#usage)
-  * [Compact Top Bar and `8N1` Popover](#compact-top-bar-and-8n1-popover)
-  * [Direct Send Mode vs Terminal Mode](#direct-send-mode-vs-terminal-mode)
+  * [Three-Column Workbench Layout](#three-column-workbench-layout)
+  * [Terminal Mode vs Framed Log Mode](#terminal-mode-vs-framed-log-mode)
   * [Character Encodings (`UTF-8`, `GBK`, `UTF-16`, etc.)](#character-encodings-utf-8-gbk-utf-16-etc)
   * [Display Formats, Framing, and Log Export](#display-formats-framing-and-log-export)
-  * [Periodic Auto-Send, Checksums, and Quick Macros](#periodic-auto-send-checksums-and-quick-macros)
+  * [Quick-Send Presets (Manual & Periodic) and Checksums](#quick-send-presets-manual--periodic-and-checksums)
 * [Key Bindings](#key-bindings)
 * [Examples](#examples)
   * [Hardware-Free Trial with `loopback://virtual`](#hardware-free-trial-with-loopbackvirtual)
@@ -122,29 +122,22 @@ git pull --ff-only && cargo build --release
 
 ## Usage
 
-### Compact Top Bar and `8N1` Popover
+### Three-Column Workbench Layout
 
-All connection and global controls live in a single `34 px` top bar:
+1. **Left Column (Serial & Display Configuration)** — Select discovered hardware or virtual ports (`COM*`, `/dev/cu.*`, `/dev/ttyUSB*`), enter any custom device path or baud rate (`50` – `20,000,000` bps), configure Data Bits (`5`/`6`/`7`/`8`), Parity (`None`/`Odd`/`Even`), Stop Bits (`1`/`2`), Flow Control (`None`/`XON`/`RTS`), Character Encoding, **Auto-Reconnect**, hardware modem pins (`DTR`, `RTS`, `BREAK`, live `CTS`/`DSR`), **Terminal / Framed** view options, and **Light/Dark** & **`中文`/`EN`** UI switches.
+2. **Center Column (Live Terminal + Bottom Manual Composer)** — Upper viewport renders incoming/outgoing serial data in **Terminal Mode** (default) or **Framed Log Mode** with live `RX`/`TX` counters, pause/copy/clear controls, and log saving (`.log` & `.bin`). Lower panel provides manual `Text`/`HEX` payload entry, `EOL`, `CRC`, manual periodic loop, file streaming, and **`+ Add Preset (⌘B / Ctrl+B)`** to save the current input directly into the right column.
+3. **Right Column (Quick-Send Presets)** — Manages predefined commands with per-card **`[ Manual | Timer ]`** mode selection: click **`Send`** for immediate one-shot transmission, or switch to **`Timer`** (`10` – `3,600,000 ms`) and click **`Start` / `Stop`** for independent periodic transmission.
 
-1. **Port Combo-Box** — Pick a discovered hardware port from `▾` (sorted naturally across `COM*`, `/dev/cu.*`, `/dev/ttyUSB*`), or type any custom device path (`/dev/ttys004`, `/tmp/vserial0`, `\\.\COM25`).
-2. **Baud Combo-Box** — Pick from 16 standard rates (`1200` .. `2000000`, including `74880` for ESP ROM logs) or enter any custom integer baud rate (`50` – `20,000,000` bps).
-3. **`8N1 ▾` Popover** — Click to configure Data Bits (`5`/`6`/`7`/`8`), Parity (`None`/`Odd`/`Even`), Stop Bits (`1`/`2`), Flow Control (`None`/`XON/XOFF`/`RTS/CTS`), **Auto-Reconnect**, and `50 ms` UART **BREAK** without cluttering the main window.
-4. **Footer Signal Strip** — Toggle `DTR` and `RTS` output pins directly in the `21 px` status footer and monitor live `CTS` and `DSR` line states alongside byte/rate counters.
-5. **Theme & Language** — Click the **Moon / Sun** icon button to switch Light and Dark themes across `gpui-component` and **`EN` / `中`** to switch UI languages instantaneously.
+### Terminal Mode vs Framed Log Mode
 
-### Direct Send Mode vs Terminal Mode
+Toggle **`[ Terminal | Framed ]`** (`[ 终端模式 | 分帧日志 ]` or `Cmd/Ctrl-T`) at any time without dropping the connection or losing buffered data:
 
-Toggle **`[ Direct | Terminal ]`** (`[ 直接发送 | 终端 ]` or `Cmd/Ctrl-T`) at any time without dropping the connection or losing buffered data:
-
-* **Direct Send Mode** — Packet-oriented view with millisecond timestamps, `RX`/`TX` tags, configurable packet framing (`Line`, `10/20/50 ms` timeout, `Raw`), substring/hex filtering, clickable **Frame Inspector**, and composer-driven transmission.
-* **Terminal Mode** — Interactive VT100/ANSI console stream. Click inside the viewport and type directly:
-  * Printable text & IME input are encoded in the active character set and transmitted immediately.
-  * Supports `Enter`, `Backspace` (`0x08`), `Tab` (`\t`), ANSI cursor arrows (`ESC [ A..D`), `Ctrl-C` (`0x03` SIGINT), `Ctrl-D` (`0x04`), `Ctrl-Z` (`0x1A`), clipboard paste, `\r` in-place carriage-return overwrite, `ESC [ 2 J` clear, and SGR escape stripping.
-  * Optional **`Echo` (`回显`)** toggle for half-duplex targets that do not echo typed characters.
+* **Terminal Mode (Default)** — Interactive VT100/ANSI console stream. Click inside the terminal canvas to type directly (live keystroke-by-keystroke transmission, `Enter`, `Backspace`, `Tab`, ANSI cursor arrows, `Ctrl-C`/`Ctrl-D`/`Ctrl-Z`, `\r` in-place overwrite, `ESC[2J` clear, optional local `Echo`), or send commands from the manual input box below and quick-send presets on the right.
+* **Framed Log Mode** — Packet-oriented view with millisecond timestamps, `RX`/`TX` direction tags, configurable packet framing (`LF+40ms`, `10/20/50 ms` timeout, `Raw`), substring/hex filtering, and a clickable **Frame Inspector**.
 
 ### Character Encodings (`UTF-8`, `GBK`, `UTF-16`, etc.)
 
-Select the wire character set from the top-bar encoding menu (`UTF-8 ▾`):
+Select the wire character set from the left configuration panel (`UTF-8 ▾`):
 
 | Category | Supported Encodings |
 | :--- | :--- |
@@ -153,20 +146,20 @@ Select the wire character set from the top-bar encoding menu (`UTF-8 ▾`):
 | **East Asian** | `Shift_JIS` (Japanese), `EUC-KR` (Korean) |
 | **Single-Byte** | `Latin-1 (ISO-8859-1)`, `ASCII (7-bit strict)` |
 
-The selected encoding applies symmetrically to **incoming RX text decoding**, **outgoing TX text encoding**, **live Terminal Mode keystrokes**, and **formatted log exports**. Split multi-byte sequences arriving across OS read chunk boundaries are reassembled automatically.
+The selected encoding applies symmetrically to **incoming RX decoding**, **outgoing TX encoding**, **live Terminal Mode keystrokes**, **Quick-Send Presets**, and **formatted log exports**. Split multi-byte sequences arriving across OS read chunk boundaries are reassembled automatically.
 
 ### Display Formats, Framing, and Log Export
 
-* **`[ Text | HEX | Mix ]`** — Switch instantaneously between decoded text, uppercase hex bytes, or side-by-side `HEX | Text` dump.
-* **`Line ▾` Framing** — Choose `Line (\n + 40ms idle)` (splits lines while flushing trailing prompts like `login: ` after `40 ms`), `10 / 20 / 50 ms` packet gap timeout, or `0 ms` raw chunks.
+* **`[ TTY | HEX ]` / `[ Text | HEX | Mix ]`** — Switch instantaneously between decoded console text, uppercase hex bytes, or side-by-side `HEX | Text` dump.
+* **`LF+40ms ▾` Framing** — Choose `Line (\n + 40ms idle)` (splits lines while flushing trailing prompts like `uart:~$ ` after `40 ms`), `10 / 20 / 50 ms` packet gap timeout, or `0 ms` raw chunks.
 * **`Pause` (`暂停`)** — Freezes the viewport for inspection while background capture and live wire byte/throughput counters keep running.
 * **`Save ▾` (`保存 ▾` / `Cmd/Ctrl-S`)** — Export either formatted text logs (`.log`) or raw received bytes (`.bin`).
 
-### Periodic Auto-Send, Checksums, and Quick Macros
+### Quick-Send Presets (Manual & Periodic) and Checksums
 
-* **Periodic Timer (`Loop` / `定时`)** — Enter an interval (`10` – `3,600,000 ms`) in the bottom bar and toggle the **`Loop`** switch to transmit the composer payload repeatedly.
+* **One-Click / Shortcut Preset Creation (`Cmd-B` / `Ctrl-B`)** — Type any `Text` or `HEX` command in the center-bottom manual input box and press **`Cmd-B` / `Ctrl-B`** (or click **`+ Add Preset`**) to append it—along with its mode, line ending, CRC, and interval—into the right-hand Quick-Send column.
+* **Per-Preset Manual or Periodic Timer** — Switch any preset card on the right between **`Manual`** (one-click `Send`) and **`Timer`** (`Start` / `Stop` at a configurable `10` – `3,600,000 ms` interval). Multiple presets can loop concurrently.
 * **Checksums & CRCs (`No CRC ▾`)** — Auto-append `SUM-8`, `XOR-8 (BCC)`, `LRC-8`, `CRC-8`, `CRC-16/MODBUS (LE)`, `CRC-16/CCITT (BE)`, or `CRC-32 (LE)`. In `HEX` mode, ASCII line endings are automatically disabled so binary frames stay exact.
-* **Collapsible Macro Strip (`Macros` / `快捷`)** — Toggles a single `28 px` horizontal bar of clickable quick-command chips with inline editing and JSON persistence.
 
 ---
 
@@ -175,15 +168,15 @@ The selected encoding applies symmetrically to **incoming RX text decoding**, **
 | Keystroke (macOS) | Keystroke (Windows / Linux) | Action |
 | :--- | :--- | :--- |
 | `Cmd-D` | `Ctrl-D` | Open or close the serial port |
-| `Cmd-T` | `Ctrl-T` | Switch between Direct Send Mode and Terminal Mode |
-| `Enter` / `Cmd-Enter` | `Enter` / `Ctrl-Enter` | Transmit composer payload (Direct) or send EOL (Terminal) |
-| `Up` / `Down` | `Up` / `Down` | Recall TX history (composer) or send ANSI history arrows (Terminal) |
-| `Cmd-K` | `Ctrl-K` | Clear log and terminal screen |
+| `Cmd-B` | `Ctrl-B` | Save current manual input payload to Right Quick-Send Presets |
+| `Cmd-T` | `Ctrl-T` | Switch between Terminal Mode and Framed Log Mode |
+| `Enter` / `Cmd-Enter` | `Enter` / `Ctrl-Enter` | Transmit manual input payload or send EOL (Terminal) |
+| `Up` / `Down` | `Up` / `Down` | Recall TX history (manual input) or send ANSI arrows (Terminal) |
+| `Cmd-K` | `Ctrl-K` | Clear terminal screen and log buffer |
 | `Cmd-F` | `Ctrl-F` | Focus the live frame filter input |
-| `Cmd-L` | `Ctrl-L` | Focus the bottom TX composer input |
+| `Cmd-L` | `Ctrl-L` | Focus the bottom manual TX input |
 | `Cmd-R` | `Ctrl-R` | Rescan hardware serial ports |
 | `Cmd-S` | `Ctrl-S` | Save formatted log to disk |
-| `Escape` | `Escape` | Dismiss active popover menu or clear filter |
 | `Cmd-Q` | `Ctrl-Q` | Quit `gpui-serial` |
 
 ---
@@ -192,17 +185,17 @@ The selected encoding applies symmetrically to **incoming RX text decoding**, **
 
 ### Hardware-Free Trial with `loopback://virtual`
 
-Select `loopback://virtual` from the port dropdown and click **Open**:
+Select `loopback://virtual` in the left column and click **Open Port**:
 
-* In **Direct Mode**, send `AT+GMR` or `PING` to receive simulated UART replies, or send binary `HEX` packets and streamed files for byte-exact loopback echo.
-* Switch to **Terminal Mode**, click the white canvas, and type `HELP` + `Enter` (with live `Backspace` editing) to interact with the virtual UART shell directly.
+* Click **`Send`** on `AT Probe` or `Firmware Info` in the right column (or type `HELP` + `Enter` directly in the center terminal) to interact with the built-in UART shell simulator.
+* Toggle `Heartbeat Ping` on the right to **`Timer`** and click **`Start`** to watch periodic `PONG` responses stream into the center terminal.
 
 ### Debugging `GBK` / `GB18030` MCU Firmware Output
 
 Many Keil MDK / IAR embedded C projects on STM32 and GD32 emit `GBK`-encoded diagnostics over `USART1`:
 
-1. Click **`UTF-8 ▾`** in the top bar and select **`GBK`** (or **`GB18030`**).
-2. All buffered and incoming frames immediately re-render cleanly without mojibake, and text typed into the TX bar or Terminal Mode is transmitted as genuine `GBK` bytes.
+1. Click **`UTF-8`** in the left configuration panel and select **`GBK`** (or **`GB18030`**).
+2. All incoming terminal text and outgoing manual/preset commands immediately decode and encode as genuine `GBK` bytes without mojibake.
 
 ### Virtual Null-Modem Pair with `socat` or QEMU
 
@@ -212,19 +205,19 @@ socat -d -d pty,raw,echo=0 pty,raw,echo=0
 # N PTY is /dev/ttys005
 ```
 
-Paste `/dev/ttys004` directly into `gpui-serial`'s port input box and click **Open**, then attach your script or QEMU guest (`-serial /dev/ttys005`) to the peer node.
+Paste `/dev/ttys004` into the left **Port** box and click **Open Port**, then attach your script or QEMU guest (`-serial /dev/ttys005`) to the peer node.
 
 ### Modbus RTU Inspection with Automatic CRC-16
 
-1. Set display format to **`HEX`** (or **`Mix`**) and framing to **`20ms ▾`**.
-2. In the bottom send bar, select **`HEX`** and **`CRC16-MODBUS ▾`**.
-3. Enter `01 03 00 00 00 02` and press `Enter` — `gpui-serial` appends `C4 0B` (little-endian Modbus CRC-16) automatically.
+1. Switch display format to **`HEX`** (or **`Framed`** -> **`Mix`**) and framing to **`20ms`**.
+2. In the center-bottom manual input panel, select **`HEX`** and **`CRC-16/MODBUS (LE)`**.
+3. Enter `01 03 00 00 00 02`, press `Cmd/Ctrl-B` to save it as a reusable right-column preset, and click **`Send`** — `gpui-serial` appends `C4 0B` automatically.
 
 ---
 
 ## Configuration
 
-Settings, language/theme preferences, TX history, and macro chips are stored atomically at:
+Settings, language/theme preferences, TX history, and right-column presets (including per-preset manual/timer mode and interval) are stored atomically at:
 
 | OS | Configuration Path |
 | :--- | :--- |
@@ -248,7 +241,7 @@ To avoid Win32 synchronous `COM` `HANDLE` deadlocks when `ReadFile` and `WriteFi
 ### Automated Visual and Smoke Testing
 
 ```sh
-# Unit, multi-encoding, POSIX PTY hardware, fuzz, and 960x600 / 680x420 viewport bounds tests:
+# Unit, 3-column spatial geometry (1120x680 & 820x480), preset timers, POSIX PTY, and fuzz tests:
 cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
 
@@ -261,7 +254,7 @@ cargo run --release -- --smoke-test
 ## Tips and Troubleshooting
 
 * **macOS `/dev/cu.*` vs `/dev/tty.*`:** Prefer `/dev/cu.*` devices for outgoing connections; `/dev/tty.*` blocks waiting for carrier detect (`DCD`). `gpui-serial` sorts `/dev/cu.*` first automatically.
-* **Preventing Arduino / ESP32 Reset on Connect:** Toggle **`DTR`** / **`RTS`** off in the bottom-right footer before clicking **Open** if your board wires DTR/RTS to its auto-reset circuit.
+* **Preventing Arduino / ESP32 Reset on Connect:** Toggle **`DTR`** / **`RTS`** off in the left **Modem Lines** section before clicking **Open Port** if your board wires DTR/RTS to its auto-reset circuit.
 
 ---
 

@@ -159,11 +159,11 @@ impl ThemeMode {
     }
 }
 
-/// Primary interaction mode: packet/frame Direct Send vs interactive TTY Terminal.
+/// Primary interaction mode: interactive TTY Terminal (default) vs packet/frame Direct view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum WorkMode {
-    #[default]
     Direct,
+    #[default]
     Terminal,
 }
 
@@ -221,7 +221,7 @@ impl SerialConfig {
     }
 }
 
-/// A reusable macro command slot in the quick-send panel.
+/// A reusable preset command slot in the right-hand quick-send sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickCommand {
@@ -230,6 +230,9 @@ pub struct QuickCommand {
     pub mode: TxMode,
     pub line_ending: LineEnding,
     pub checksum: ChecksumAlgo,
+    /// `false` = Manual one-shot send, `true` = Periodic auto-send at `interval_ms`.
+    pub periodic: bool,
+    pub interval_ms: u64,
 }
 
 impl Default for QuickCommand {
@@ -240,6 +243,8 @@ impl Default for QuickCommand {
             mode: TxMode::Ascii,
             line_ending: LineEnding::CrLf,
             checksum: ChecksumAlgo::None,
+            periodic: false,
+            interval_ms: 1000,
         }
     }
 }
@@ -252,6 +257,8 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
             mode: TxMode::Ascii,
             line_ending: LineEnding::CrLf,
             checksum: ChecksumAlgo::None,
+            periodic: false,
+            interval_ms: 1000,
         },
         QuickCommand {
             name: "Firmware Info".to_string(),
@@ -259,13 +266,17 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
             mode: TxMode::Ascii,
             line_ending: LineEnding::CrLf,
             checksum: ChecksumAlgo::None,
+            periodic: false,
+            interval_ms: 1000,
         },
         QuickCommand {
-            name: "Ping".to_string(),
+            name: "Heartbeat Ping".to_string(),
             payload: "PING".to_string(),
             mode: TxMode::Ascii,
             line_ending: LineEnding::CrLf,
             checksum: ChecksumAlgo::None,
+            periodic: true,
+            interval_ms: 1000,
         },
         QuickCommand {
             name: "Modbus Read Regs".to_string(),
@@ -273,6 +284,8 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
             mode: TxMode::Hex,
             line_ending: LineEnding::None,
             checksum: ChecksumAlgo::Crc16Modbus,
+            periodic: false,
+            interval_ms: 500,
         },
         QuickCommand {
             name: "Sync Header".to_string(),
@@ -280,6 +293,8 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
             mode: TxMode::Hex,
             line_ending: LineEnding::None,
             checksum: ChecksumAlgo::Xor8,
+            periodic: false,
+            interval_ms: 500,
         },
         QuickCommand {
             name: "Soft Reboot".to_string(),
@@ -287,6 +302,8 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
             mode: TxMode::Ascii,
             line_ending: LineEnding::Lf,
             checksum: ChecksumAlgo::None,
+            periodic: false,
+            interval_ms: 1000,
         },
     ]
 }
@@ -324,7 +341,7 @@ impl Default for WorkspaceConfig {
     fn default() -> Self {
         Self {
             serial: SerialConfig::default(),
-            work_mode: WorkMode::Direct,
+            work_mode: WorkMode::Terminal,
             encoding: CharEncoding::Utf8,
             lang: UiLang::Zh,
             terminal_local_echo: false,
@@ -449,6 +466,12 @@ impl WorkspaceConfig {
             self.serial.baud_rate = 115_200;
         }
         self.periodic_interval_ms = self.periodic_interval_ms.clamp(10, 3_600_000);
+        for cmd in &mut self.quick_commands {
+            if cmd.interval_ms == 0 {
+                cmd.interval_ms = 1000;
+            }
+            cmd.interval_ms = cmd.interval_ms.clamp(10, 3_600_000);
+        }
         self.file_chunk_size = self.file_chunk_size.clamp(16, 16_384);
         self.file_chunk_delay_ms = self.file_chunk_delay_ms.min(5_000);
         if self.tx_history.len() > MAX_TX_HISTORY {

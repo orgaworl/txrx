@@ -9,8 +9,8 @@ use gpui::{
 };
 use gpui_component::Root;
 use gpui_serial::app::{
-    ClearTerminal, ExportTextLog, QuitApp, RefreshPortList, SerialWorkspace, SwitchWorkMode,
-    ToggleConnection, ToggleLanguage, ToggleThemeMode, bind_workspace_keys,
+    AddComposerToPresets, ClearTerminal, ExportTextLog, QuitApp, RefreshPortList, SerialWorkspace,
+    SwitchWorkMode, ToggleConnection, ToggleLanguage, ToggleThemeMode, bind_workspace_keys,
 };
 use gpui_serial::config::WorkMode;
 
@@ -36,13 +36,14 @@ fn main() {
                         MenuItem::action("Open / Close Port", ToggleConnection),
                         MenuItem::action("Refresh Ports", RefreshPortList),
                         MenuItem::separator(),
+                        MenuItem::action("Add Input to Quick Presets", AddComposerToPresets),
                         MenuItem::action("Save Log...", ExportTextLog),
                     ],
                 },
                 Menu {
                     name: "View".into(),
                     items: vec![
-                        MenuItem::action("Switch Direct / Terminal Mode", SwitchWorkMode),
+                        MenuItem::action("Switch Terminal / Framed Mode", SwitchWorkMode),
                         MenuItem::action("Toggle Light / Dark Theme", ToggleThemeMode),
                         MenuItem::action("Switch Chinese / English", ToggleLanguage),
                         MenuItem::separator(),
@@ -58,14 +59,14 @@ fn main() {
             })
             .detach();
 
-            let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
+            let bounds = Bounds::centered(None, size(px(1120.), px(680.)), cx);
             let mut workspace_entity: Option<Entity<SerialWorkspace>> = None;
 
             let window = cx
                 .open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_min_size: Some(size(px(680.), px(420.))),
+                        window_min_size: Some(size(px(820.), px(480.))),
                         titlebar: Some(TitlebarOptions {
                             title: Some("GPUI Serial".into()),
                             ..Default::default()

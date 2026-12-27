@@ -1,17 +1,18 @@
-//! Multi-layer visual geometry, `gpui-component` widget interaction, bilingual/theme switch,
-//! multi-encoding (GBK/UTF-8/UTF-16), interactive Terminal Mode, periodic auto-send,
+//! Three-column workbench spatial geometry audit, `gpui-component` widget interaction,
+//! add-to-presets button & keyboard shortcut, per-preset manual vs periodic timer execution,
+//! bilingual/theme switch, multi-encoding (GBK/UTF-8/UTF-16), interactive Terminal Mode,
 //! POSIX PTY hardware, and memory-cap fuzz test suite.
 
 use chrono::Local;
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Modifiers, Pixels, TestAppContext, VisualTestContext,
-    WindowBounds, WindowOptions, point, prelude::*, px, size,
+    Bounds, Entity, EntityInputHandler, Focusable, Modifiers, Pixels, TestAppContext,
+    VisualTestContext, WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Root, Sizable};
 use gpui_serial::app::{
-    ClearTerminal, ConnectionState, SerialWorkspace, TermEnter, ToggleThemeMode,
-    bind_workspace_keys,
+    AddComposerToPresets, ClearTerminal, ConnectionState, SerialWorkspace, TermEnter,
+    ToggleThemeMode, bind_workspace_keys,
 };
 use gpui_serial::config::{ThemeMode, WorkMode, WorkspaceConfig};
 use gpui_serial::framing::{
@@ -41,7 +42,7 @@ fn assert_within_viewport(name: &str, b: Bounds<Pixels>, width: f32, height: f32
 }
 
 #[gpui::test]
-async fn gpui_component_daylight_layout_never_clips_across_sizes_languages_and_modes(
+async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_languages_and_themes(
     cx: &mut TestAppContext,
 ) {
     cx.update(|cx| {
@@ -50,14 +51,15 @@ async fn gpui_component_daylight_layout_never_clips_across_sizes_languages_and_m
     });
 
     let mut cfg = WorkspaceConfig::default();
-    // Verify Light / Daylight theme is the out-of-the-box default!
+    // Verify Light / Daylight theme and Terminal Mode are the out-of-the-box defaults!
     assert_eq!(cfg.theme, ThemeMode::Light);
+    assert_eq!(cfg.work_mode, WorkMode::Terminal);
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
     let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
     let window = cx
         .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(960.), px(600.)));
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -76,7 +78,7 @@ async fn gpui_component_daylight_layout_never_clips_across_sizes_languages_and_m
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();
 
-    // Verify gpui-component global theme is explicitly Light on startup!
+    // Verify gpui-component global theme is explicitly Light on startup
     vcx.update(|_, cx| {
         assert!(
             !cx.theme().is_dark(),
@@ -84,36 +86,60 @@ async fn gpui_component_daylight_layout_never_clips_across_sizes_languages_and_m
         );
     });
 
+    // Verify strict Left -> Center -> Right 3-column non-overlapping horizontal partition!
+    let left_col = vcx.debug_bounds("col-left-config").unwrap();
+    let center_col = vcx.debug_bounds("col-center-terminal").unwrap();
+    let right_col = vcx.debug_bounds("col-right-presets").unwrap();
+    let manual_panel = vcx.debug_bounds("panel-manual-send").unwrap();
+
+    assert!(
+        left_col.right() <= center_col.left() + px(1.0),
+        "Left column overlapped center column: {left_col:?} vs {center_col:?}"
+    );
+    assert!(
+        center_col.right() <= right_col.left() + px(1.0),
+        "Center column overlapped right column: {center_col:?} vs {right_col:?}"
+    );
+    assert!(
+        manual_panel.left() >= center_col.left() - px(1.0)
+            && manual_panel.right() <= center_col.right() + px(1.0),
+        "Manual send panel must sit inside the bottom of the Center column: {manual_panel:?} vs {center_col:?}"
+    );
+
     let core_selectors = [
+        "col-left-config",
+        "col-center-terminal",
+        "col-right-presets",
+        "panel-manual-send",
         "port-trigger",
         "baud-trigger",
-        "btn-serial-cfg",
         "btn-open-close",
-        "mode-direct",
-        "mode-terminal",
         "btn-encoding-menu",
         "btn-theme",
         "btn-lang",
-        "btn-toggle-macros",
+        "pin-dtr",
+        "pin-rts",
+        "mode-terminal",
+        "mode-direct",
         "btn-save-menu",
         "btn-clear-log",
         "btn-eol-menu",
         "btn-crc-menu",
         "btn-periodic",
+        "btn-add-preset",
         "btn-send-now",
-        "pin-dtr",
-        "pin-rts",
+        "btn-new-preset",
     ];
 
-    // 1. Default 960x600 in Chinese Light mode
+    // 1. Default 1120x680 in Chinese Light mode
     for sel in core_selectors {
         let b = vcx
             .debug_bounds(sel)
-            .unwrap_or_else(|| panic!("Missing '{sel}' at 960x600"));
-        assert_within_viewport(sel, b, 960.0, 600.0);
+            .unwrap_or_else(|| panic!("Missing '{sel}' at 1120x680"));
+        assert_within_viewport(sel, b, 1120.0, 680.0);
     }
 
-    // 2. Toggle language to English & toggle Dark theme via real pixel clicks on gpui-component Buttons
+    // 2. Toggle language to English, toggle Dark theme, and change parity in Left Column ButtonGroup
     let lang_btn = vcx.debug_bounds("btn-lang").unwrap();
     vcx.simulate_click(lang_btn.center(), Modifiers::none());
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.lang), UiLang::En);
@@ -124,99 +150,36 @@ async fn gpui_component_daylight_layout_never_clips_across_sizes_languages_and_m
     let theme_btn = vcx.debug_bounds("btn-theme").unwrap();
     vcx.simulate_click(theme_btn.center(), Modifiers::none());
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
-    vcx.update(|_, cx| {
-        assert!(
-            cx.theme().is_dark(),
-            "gpui-component theme must sync to Dark mode on toggle"
-        );
-    });
+    vcx.update(|_, cx| assert!(cx.theme().is_dark()));
 
-    // 3. Resize down to ultra-compact minimum 680x420 with Macros bar open
-    let macro_btn = vcx.debug_bounds("btn-toggle-macros").unwrap();
-    vcx.simulate_click(macro_btn.center(), Modifiers::none());
-    vcx.simulate_resize(size(px(680.), px(420.)));
-    vcx.run_until_parked();
-
-    for sel in core_selectors {
-        let b = vcx
-            .debug_bounds(sel)
-            .unwrap_or_else(|| panic!("Missing '{sel}' at 680x420"));
-        assert_within_viewport(sel, b, 680.0, 420.0);
-    }
-}
-
-#[gpui::test]
-async fn gpui_component_popover_8n1_opens_interacts_and_dismisses_cleanly(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_component::init(cx);
-        bind_workspace_keys(cx);
-    });
-
-    let mut cfg = WorkspaceConfig::default();
-    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
-
-    let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
-    let window = cx
-        .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(960.), px(600.)));
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    let ws = cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx));
-                    ws_slot = Some(ws.clone());
-                    cx.new(|cx| Root::new(ws, window, cx))
-                },
-            )
-        })
-        .unwrap();
-
-    let ws = ws_slot.expect("workspace entity");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    vcx.run_until_parked();
-
-    assert!(!ws.read_with(&vcx, |w, _| w.serial_cfg_popover_open));
-
-    // 1. Open gpui-component 8N1 SerialParams Popover, verify downward bounds inside viewport
-    let cfg_bounds = vcx.debug_bounds("btn-serial-cfg").unwrap();
-    vcx.simulate_click(cfg_bounds.center(), Modifiers::none());
-    vcx.run_until_parked();
-
-    assert!(ws.read_with(&vcx, |w, _| w.serial_cfg_popover_open));
-    let menu_bounds = vcx
-        .debug_bounds("menu-overlay")
-        .expect("expected gpui-component 8N1 Popover overlay");
-    assert_within_viewport("8n1-popover", menu_bounds, 960.0, 600.0);
-    assert!(menu_bounds.top() >= cfg_bounds.bottom() - px(2.0));
-
-    // 2. Click 'Even' inside gpui-component ButtonGroup -> live update from 8N1 to 8E1 without closing
-    let even_btn = vcx
-        .debug_bounds("par-opt-2")
-        .expect("Even parity ButtonGroup item");
-    vcx.simulate_mouse_move(even_btn.center(), None, Modifiers::none());
+    let even_btn = vcx.debug_bounds("par-opt-2").unwrap();
     vcx.simulate_click(even_btn.center(), Modifiers::none());
-    vcx.run_until_parked();
     assert_eq!(
         ws.read_with(&vcx, |w, _| w.config.serial.format_code()),
         "8E1"
     );
-    assert!(ws.read_with(&vcx, |w, _| w.serial_cfg_popover_open));
 
-    // 3. Outside click dismisses the gpui-component Popover cleanly
-    let outside = point(px(80.), px(360.));
-    vcx.simulate_mouse_move(outside, None, Modifiers::none());
-    vcx.simulate_click(outside, Modifiers::none());
+    // 3. Resize down to minimum 3-column size 820x480 and verify zero clipping or column overlap
+    vcx.simulate_resize(size(px(820.), px(480.)));
     vcx.run_until_parked();
-    assert!(
-        !ws.read_with(&vcx, |w, _| w.serial_cfg_popover_open),
-        "Popover should dismiss on outside click"
-    );
+
+    let left_sm = vcx.debug_bounds("col-left-config").unwrap();
+    let center_sm = vcx.debug_bounds("col-center-terminal").unwrap();
+    let right_sm = vcx.debug_bounds("col-right-presets").unwrap();
+    assert!(left_sm.right() <= center_sm.left() + px(1.0));
+    assert!(center_sm.right() <= right_sm.left() + px(1.0));
+    assert!(center_sm.size.width >= px(320.));
+
+    for sel in core_selectors {
+        let b = vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("Missing '{sel}' at 820x480"));
+        assert_within_viewport(sel, b, 820.0, 480.0);
+    }
 }
 
 #[gpui::test]
-async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_workflow(
+async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodic_send(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
@@ -227,11 +190,12 @@ async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_work
 
     let mut cfg = WorkspaceConfig::default();
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
+    cfg.quick_commands.clear();
 
     let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
     let window = cx
         .update(|cx| {
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(960.), px(600.)));
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -250,7 +214,7 @@ async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_work
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();
 
-    // 1. Open virtual loopback port via gpui-component primary Button
+    // 1. Open virtual loopback port from Left Config Column
     let open_btn = vcx.debug_bounds("btn-open-close").unwrap();
     vcx.simulate_click(open_btn.center(), Modifiers::none());
     for _ in 0..30 {
@@ -265,54 +229,154 @@ async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_work
         ConnectionState::Connected
     );
 
-    // 2. Switch encoding to GBK and test Direct Send Mode with GBK Chinese text!
+    // 2. Type "AT+GMR" in Center Bottom Manual Input and click "+ 存入快捷" (btn-add-preset)
     ws.update_in(&mut vcx, |w, window, cx| {
-        w.set_encoding(CharEncoding::Gbk, cx);
-        w.set_tx_text("串口测试", window, cx);
-        w.transmit_composer_payload(cx);
+        w.set_tx_text("AT+GMR", window, cx);
     });
+    vcx.run_until_parked();
+
+    let add_preset_btn = vcx.debug_bounds("btn-add-preset").unwrap();
+    vcx.simulate_click(add_preset_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.quick_commands.len()), 1);
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.quick_commands[0].payload.clone()),
+        "AT+GMR"
+    );
+
+    // 3. Also test keyboard shortcut action `AddComposerToPresets` (Cmd+B / Ctrl+B) with "PING"!
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.set_tx_text("PING", window, cx);
+        w.set_periodic_ms_text("25", window, cx);
+        w.config.periodic_interval_ms = 25;
+        window.focus(&w.focus_handle);
+    });
+    vcx.dispatch_action(AddComposerToPresets);
+    vcx.run_until_parked();
+
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.quick_commands.len()), 2);
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.quick_commands[1].payload.clone()),
+        "PING"
+    );
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.quick_commands[1].interval_ms),
+        25
+    );
+
+    // 4. Click Manual Send (`preset-send-0`) on preset #0 ("AT+GMR") in Right Column -> verify Center Terminal receives reply!
+    let send_p0 = vcx
+        .debug_bounds("preset-send-0")
+        .expect("preset #0 manual send button");
+    vcx.simulate_click(send_p0.center(), Modifiers::none());
 
     for _ in 0..30 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 1) {
+        if ws.read_with(&vcx, |w, _| {
+            w.terminal_screen.export_all_text().contains("OK")
+        }) {
+            break;
+        }
+    }
+    assert!(
+        ws.read_with(&vcx, |w, _| w
+            .terminal_screen
+            .export_all_text()
+            .contains("OK")),
+        "Manual click on Right-Column preset should transmit AT+GMR and display OK in Center Terminal"
+    );
+
+    // 5. Switch preset #1 ("PING") in Right Column to Periodic Timer (`preset-periodic-1`) and start (`preset-timer-run-1`)!
+    ws.update_in(&mut vcx, |w, _, cx| w.clear_terminal(cx));
+    vcx.run_until_parked();
+
+    let per_mode_btn = vcx
+        .debug_bounds("preset-periodic-1")
+        .expect("preset #1 periodic mode button");
+    vcx.simulate_click(per_mode_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| w.config.quick_commands[1].periodic));
+
+    let run_btn = vcx
+        .debug_bounds("preset-timer-run-1")
+        .expect("preset #1 start timer button");
+    vcx.simulate_click(run_btn.center(), Modifiers::none());
+    assert!(ws.read_with(&vcx, |w, _| w.is_preset_timer_running(1)));
+
+    for _ in 0..10 {
+        vcx.executor().advance_clock(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(15));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 2) {
+            break;
+        }
+    }
+    assert!(
+        ws.read_with(&vcx, |w, _| w
+            .terminal_screen
+            .export_all_text()
+            .contains("PONG")),
+        "Right-Column Periodic Preset Timer should transmit PING repeatedly and receive PONG"
+    );
+
+    // Stop preset #1 periodic timer and disconnect cleanly
+    let stop_btn = vcx.debug_bounds("preset-timer-run-1").unwrap();
+    vcx.simulate_click(stop_btn.center(), Modifiers::none());
+    assert!(!ws.read_with(&vcx, |w, _| w.is_preset_timer_running(1)));
+
+    ws.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
+}
+
+#[gpui::test]
+async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        bind_workspace_keys(cx);
+    });
+
+    let mut cfg = WorkspaceConfig::default();
+    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
+
+    let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
+    let window = cx
+        .update(|cx| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    let ws = cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx));
+                    ws_slot = Some(ws.clone());
+                    cx.new(|cx| Root::new(ws, window, cx))
+                },
+            )
+        })
+        .unwrap();
+
+    let ws = ws_slot.expect("workspace entity");
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    ws.update_in(&mut vcx, |w, _, cx| w.connect_port(cx));
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
             break;
         }
     }
 
-    ws.read_with(&vcx, |w, _| {
-        // Verify raw wire bytes are genuine 8-byte GBK + CRLF (B4 AE BF DA B2 E2 CA D4 0D 0A), NOT 12-byte UTF-8!
-        let rx_entry = w
-            .log_buffer
-            .entries()
-            .iter()
-            .find(|e| e.kind == gpui_serial::framing::EntryKind::Rx)
-            .expect("expected GBK RX entry");
-        assert_eq!(
-            rx_entry.bytes,
-            vec![0xB4, 0xAE, 0xBF, 0xDA, 0xB2, 0xE2, 0xCA, 0xD4, b'\r', b'\n']
-        );
-        let exported = w.log_buffer.export_text_encoded(
-            DisplayMode::Ascii,
-            CharEncoding::Gbk,
-            false,
-            true,
-            false,
-        );
-        assert!(exported.contains("RX: 串口测试"));
-    });
-
-    // 3. Switch to Interactive Terminal Mode via pixel click on gpui-component Segmented TabBar `[终端]`!
-    let term_tab = vcx.debug_bounds("mode-terminal").unwrap();
-    vcx.simulate_click(term_tab.center(), Modifiers::none());
-    assert_eq!(
-        ws.read_with(&vcx, |w, _| w.config.work_mode),
-        WorkMode::Terminal
-    );
-
-    // Clear screen, then type live into TerminalInputCapture ("AT" + Enter)
+    // 1. Live Interactive Terminal Mode typing ("AT" + Enter -> "OK")
     ws.update_in(&mut vcx, |w, window, cx| {
         w.clear_terminal(cx);
+        window.focus(&w.terminal_capture.focus_handle(cx));
         w.terminal_capture.update(cx, |cap, cx| {
             cap.replace_text_in_range(None, "AT", window, cx);
         });
@@ -329,46 +393,43 @@ async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_work
             break;
         }
     }
-    assert!(
-        ws.read_with(&vcx, |w, _| w
-            .terminal_screen
-            .export_all_text()
-            .contains("OK")),
-        "Interactive Terminal Mode should receive 'OK' after live typing 'AT' + Enter"
-    );
+    assert!(ws.read_with(&vcx, |w, _| {
+        w.terminal_screen.export_all_text().contains("OK")
+    }));
 
-    // 4. Test Periodic Auto-Send (定时发送) at 25 ms interval
+    // 2. Switch encoding to GBK and verify genuine 8-byte GBK + CRLF transmission & decoding
     ws.update_in(&mut vcx, |w, window, cx| {
-        w.set_work_mode(WorkMode::Direct, window, cx);
         w.clear_terminal(cx);
-        w.set_tx_text("PING", window, cx);
-        w.set_periodic_ms_text("25", window, cx);
-        w.toggle_periodic_send(cx);
-        assert!(w.periodic_active);
+        w.set_encoding(CharEncoding::Gbk, cx);
+        w.set_tx_text("串口测试", window, cx);
+        w.transmit_composer_payload(cx);
     });
 
-    for _ in 0..10 {
-        vcx.executor().advance_clock(Duration::from_millis(30));
-        std::thread::sleep(Duration::from_millis(15));
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.len() >= 4) {
+        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 1) {
             break;
         }
     }
-    assert!(
-        ws.read_with(&vcx, |w, _| w.log_buffer.len() >= 4),
-        "Periodic Auto-Send timer should transmit and receive multiple frames automatically"
-    );
 
-    // Stop periodic timer
-    ws.update_in(&mut vcx, |w, _, cx| {
-        w.toggle_periodic_send(cx);
-        assert!(!w.periodic_active);
+    ws.read_with(&vcx, |w, _| {
+        let rx_entry = w
+            .log_buffer
+            .entries()
+            .iter()
+            .find(|e| e.kind == gpui_serial::framing::EntryKind::Rx)
+            .expect("expected GBK RX entry");
+        assert_eq!(
+            rx_entry.bytes,
+            vec![0xB4, 0xAE, 0xBF, 0xDA, 0xB2, 0xE2, 0xCA, 0xD4, b'\r', b'\n']
+        );
+        assert!(w.terminal_screen.export_all_text().contains("串口测试"));
     });
 
-    // 5. Save Log (保存日志) verification
+    // 3. Save Log verification
     let temp_dir = tempfile::tempdir().unwrap();
-    let export_file = temp_dir.path().join("gpui-component-session.log");
+    let export_file = temp_dir.path().join("three-column-session.log");
     let export_clone = export_file.clone();
 
     ws.update_in(&mut vcx, |w, _, cx| {
@@ -384,16 +445,14 @@ async fn terminal_mode_direct_mode_gbk_encoding_periodic_timer_and_save_log_work
         }
     }
     let saved = std::fs::read_to_string(&export_file).expect("saved log file");
-    assert!(saved.contains("TX: PING"));
-    assert!(saved.contains("RX: PONG"));
+    assert!(saved.contains("串口测试"));
 
-    // 6. Theme & Clear keyboard action dispatch + clean disconnect
+    // 4. Keyboard actions + clean disconnect
     ws.update_in(&mut vcx, |w, window, _| {
         window.focus(&w.focus_handle);
     });
     vcx.dispatch_action(ToggleThemeMode);
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
-    vcx.update(|_, cx| assert!(cx.theme().is_dark()));
 
     vcx.dispatch_action(ClearTerminal);
     assert!(ws.read_with(&vcx, |w, _| w.log_buffer.is_empty()));
