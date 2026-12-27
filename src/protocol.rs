@@ -334,7 +334,7 @@ pub fn parse_hex_input(input: &str) -> Result<Vec<u8>, PayloadParseError> {
 
     let mut out = Vec::with_capacity(cleaned.len() / 2);
     let raw = cleaned.as_bytes();
-    for pair in raw.chunks_exact(2) {
+    for pair in raw.as_chunks::<2>().0 {
         let text = std::str::from_utf8(pair).expect("validated ASCII hex digits");
         let byte = u8::from_str_radix(text, 16).expect("validated hex pair");
         out.push(byte);
@@ -455,7 +455,7 @@ pub fn decode_bytes_with_encoding(bytes: &[u8], encoding: CharEncoding) -> Strin
 }
 
 fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> String {
-    let units = bytes.chunks_exact(2).map(|pair| {
+    let units = bytes.as_chunks::<2>().0.iter().map(|pair| {
         if little_endian {
             u16::from_le_bytes([pair[0], pair[1]])
         } else {

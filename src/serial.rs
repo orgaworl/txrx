@@ -122,7 +122,7 @@ pub fn discover_ports() -> Vec<PortInfoEntry> {
         }
     }
 
-    list.sort_by(|a, b| port_sort_key(&a.name).cmp(&port_sort_key(&b.name)));
+    list.sort_by_key(|a| port_sort_key(&a.name));
     list.dedup_by(|a, b| a.name == b.name);
 
     list.push(PortInfoEntry {

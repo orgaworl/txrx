@@ -2,6 +2,7 @@
 name = "gpui-serial"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "A fast, minimalist, cross-platform serial port debugging assistant built with GPUI."
 license = "MIT"
 repository = "https://github.com/orgaworl/gpui-serial"
@@ -25,6 +26,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serialport = { version = "4.7", default-features = false }
 unicode-segmentation = "1.12"
+
+# Keep libc <=0.2.189 on Linux so transitive `zed-async-tar -> xattr 0.2.3` retains `libc::ENOATTR`.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = ">=0.2.150, <=0.2.189"
 
 [dev-dependencies]
 gpui = { version = "0.2.2", features = ["runtime_shaders", "test-support"] }
