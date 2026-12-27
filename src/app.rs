@@ -20,16 +20,18 @@ use crate::serial::{
     IoCommand, IoEvent, ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT,
     discover_ports,
 };
-use crate::terminal::TerminalScreen;
+use crate::terminal::{TerminalScreen, visual_col_to_char_idx};
 use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
 use crate::ui_widgets::{DisplayRow, build_display_rows_encoded, signal_pill};
 use gpui::{
     App, Bounds, ClipboardItem, Context, Corner, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
     InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Keystroke, LayoutId, MouseButton,
-    NoAction, ParentElement, PathPromptOptions, Pixels, Point, Render, ScrollStrategy,
-    StatefulInteractiveElement, Style, Styled, Subscription, Task, UTF16Selection,
-    UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb, rgba, size, uniform_list,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, ParentElement, PathPromptOptions,
+    Pixels, Point, Render, ScrollDelta, ScrollStrategy, ScrollWheelEvent,
+    StatefulInteractiveElement, Style, Styled, Subscription, Task, TextRun, UTF16Selection,
+    UniformListScrollHandle, Window, actions, canvas, div, font, prelude::*, px, rgb, rgba, size,
+    uniform_list,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -38,14 +40,20 @@ use gpui_component::progress::Progress;
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const MAX_PAUSED_QUEUE: usize = 5_000;
 const MAX_SEND_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const WRAP_COLUMN_WIDTH: usize = 84;
+const TERM_ROW_HEIGHT: f32 = 20.0;
+const TERM_PAD_X: f32 = 10.0;
+const TERM_PAD_Y: f32 = 4.0;
+const TERM_DEFAULT_CHAR_W: f32 = 7.22;
 
 actions!(
     serial_workspace,
@@ -711,6 +719,54 @@ pub struct FileTransferStatus {
     pub total_bytes: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionPane {
+    Tty,
+    Hex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TermPos {
+    pub row: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSelection {
+    pub pane: SelectionPane,
+    pub anchor: TermPos,
+    pub focus: TermPos,
+}
+
+impl TerminalSelection {
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.focus
+    }
+
+    pub fn normalized(&self) -> (TermPos, TermPos) {
+        if (self.anchor.row, self.anchor.col) <= (self.focus.row, self.focus.col) {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TerminalContextMenu {
+    pub position: Point<Pixels>,
+    pub pane: SelectionPane,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HScrollDrag {
+    pane: SelectionPane,
+    start_mouse_x: f32,
+    start_scroll_x: f32,
+    track_width: f32,
+    max_scroll: f32,
+}
+
 pub struct SerialWorkspace {
     pub focus_handle: FocusHandle,
     pub config: WorkspaceConfig,
@@ -739,6 +795,18 @@ pub struct SerialWorkspace {
     pub terminal_scroll: UniformListScrollHandle,
     pub terminal_capture: Entity<TerminalInputCapture>,
     pub columns_resize_state: Entity<ResizableState>,
+    pub tty_hex_resize_state: Entity<ResizableState>,
+    pub term_vscroll_px: f32,
+    pub term_tty_hscroll_px: f32,
+    pub term_hex_hscroll_px: f32,
+    term_char_width_px: f32,
+    term_char_width_measured: bool,
+    tty_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
+    hex_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub terminal_selection: Option<TerminalSelection>,
+    pub terminal_selecting: bool,
+    pub term_context_menu: Option<TerminalContextMenu>,
+    term_hscroll_drag: Option<HScrollDrag>,
     pending_focus_terminal: bool,
 
     // Live throughput meters
@@ -878,10 +946,12 @@ impl SerialWorkspace {
         });
         let terminal_capture = cx.new(|cx| TerminalInputCapture::new(window, cx));
         let columns_resize_state = cx.new(|_| ResizableState::default());
+        let tty_hex_resize_state = cx.new(|_| ResizableState::default());
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&terminal_capture, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&columns_resize_state, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&tty_hex_resize_state, |_, _, cx| cx.notify()));
 
         subscriptions.push(
             cx.subscribe(&port_input, |this, state, ev: &InputEvent, cx| {
@@ -1037,7 +1107,7 @@ impl SerialWorkspace {
                     this.send_terminal_raw_bytes(eol, cx);
                 }
                 TerminalInputEvent::CopyTranscript => {
-                    this.copy_all_logs(cx);
+                    this.copy_terminal_selection_or_all(cx);
                 }
             },
         ));
@@ -1089,6 +1159,18 @@ impl SerialWorkspace {
             terminal_scroll: UniformListScrollHandle::new(),
             terminal_capture,
             columns_resize_state,
+            tty_hex_resize_state,
+            term_vscroll_px: 0.0,
+            term_tty_hscroll_px: 0.0,
+            term_hex_hscroll_px: 0.0,
+            term_char_width_px: TERM_DEFAULT_CHAR_W,
+            term_char_width_measured: false,
+            tty_pane_bounds: Rc::new(Cell::new(Bounds::default())),
+            hex_pane_bounds: Rc::new(Cell::new(Bounds::default())),
+            terminal_selection: None,
+            terminal_selecting: false,
+            term_context_menu: None,
+            term_hscroll_drag: None,
             pending_focus_terminal: false,
             last_rate_sample: Instant::now(),
             last_rx_bytes_sample: 0,
@@ -1589,13 +1671,113 @@ impl SerialWorkspace {
         cx.notify();
     }
 
+    fn terminal_max_vscroll(&self) -> f32 {
+        let count = self.terminal_screen.total_lines(true).max(1) as f32;
+        let content_h = count * TERM_ROW_HEIGHT + TERM_PAD_Y * 2.0 + 14.0;
+        let view_h = f32::from(self.tty_pane_bounds.get().size.height).max(200.0);
+        (content_h - view_h).max(0.0)
+    }
+
+    fn terminal_max_hscroll(&self, pane: SelectionPane) -> f32 {
+        let max_cols = self
+            .terminal_screen
+            .max_visual_cols(pane == SelectionPane::Hex) as f32;
+        let content_w = max_cols * self.term_char_width_px + TERM_PAD_X * 2.0 + 24.0;
+        let bounds = match pane {
+            SelectionPane::Tty => self.tty_pane_bounds.get(),
+            SelectionPane::Hex => self.hex_pane_bounds.get(),
+        };
+        let view_w = f32::from(bounds.size.width).max(120.0);
+        (content_w - view_w).max(0.0)
+    }
+
     fn scroll_terminal_to_bottom(&mut self) {
         if self.config.auto_scroll {
+            let max_v = self.terminal_max_vscroll();
+            self.term_vscroll_px = max_v;
             let count = self.terminal_screen.total_lines(true);
             if count > 0 {
                 self.terminal_scroll
                     .scroll_to_item(count - 1, ScrollStrategy::Bottom);
             }
+        }
+    }
+
+    fn point_to_term_pos(&self, pane: SelectionPane, pos: Point<Pixels>) -> TermPos {
+        let bounds = match pane {
+            SelectionPane::Tty => self.tty_pane_bounds.get(),
+            SelectionPane::Hex => self.hex_pane_bounds.get(),
+        };
+        let hscroll = match pane {
+            SelectionPane::Tty => self.term_tty_hscroll_px,
+            SelectionPane::Hex => self.term_hex_hscroll_px,
+        };
+        let line_count = self.terminal_screen.total_lines(true).max(1);
+        let rel_y = (f32::from(pos.y - bounds.top()) - TERM_PAD_Y + self.term_vscroll_px).max(0.0);
+        let row = ((rel_y / TERM_ROW_HEIGHT).floor() as usize).min(line_count - 1);
+
+        let rel_x = (f32::from(pos.x - bounds.left()) - TERM_PAD_X + hscroll).max(0.0);
+        let target_col = rel_x / self.term_char_width_px.max(4.0);
+        let line_str = match pane {
+            SelectionPane::Tty => self.terminal_screen.line_at(row, false),
+            SelectionPane::Hex => self.terminal_screen.hex_line_at(row),
+        };
+        let col = visual_col_to_char_idx(&line_str, target_col);
+        TermPos { row, col }
+    }
+
+    pub fn selected_terminal_text(&self) -> Option<String> {
+        let sel = self.terminal_selection?;
+        if sel.is_empty() {
+            return None;
+        }
+        let (start, end) = sel.normalized();
+        let text = self.terminal_screen.extract_selection(
+            start.row,
+            start.col,
+            end.row,
+            end.col,
+            sel.pane == SelectionPane::Hex,
+        );
+        if text.is_empty() { None } else { Some(text) }
+    }
+
+    pub fn copy_terminal_selection_or_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(selected) = self.selected_terminal_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(selected));
+            self.set_status("Copied selection to clipboard.", false);
+            cx.notify();
+        } else {
+            self.copy_all_logs(cx);
+        }
+    }
+
+    pub fn select_all_in_pane(&mut self, pane: SelectionPane, cx: &mut Context<Self>) {
+        let total = self.terminal_screen.total_lines(true);
+        if total == 0 {
+            return;
+        }
+        let last_row = total - 1;
+        let last_text = match pane {
+            SelectionPane::Tty => self.terminal_screen.line_at(last_row, false),
+            SelectionPane::Hex => self.terminal_screen.hex_line_at(last_row),
+        };
+        self.terminal_selection = Some(TerminalSelection {
+            pane,
+            anchor: TermPos { row: 0, col: 0 },
+            focus: TermPos {
+                row: last_row,
+                col: last_text.chars().count(),
+            },
+        });
+        cx.notify();
+    }
+
+    pub fn paste_clipboard_to_terminal(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+            && !text.is_empty()
+        {
+            self.send_terminal_live_text(&text, cx);
         }
     }
 
@@ -1839,6 +2021,12 @@ impl SerialWorkspace {
         self.display_rows.clear();
         self.display_dirty = false;
         self.selected_entry_id = None;
+        self.term_vscroll_px = 0.0;
+        self.term_tty_hscroll_px = 0.0;
+        self.term_hex_hscroll_px = 0.0;
+        self.terminal_selection = None;
+        self.terminal_selecting = false;
+        self.term_context_menu = None;
         cx.notify();
     }
 
@@ -2993,31 +3181,42 @@ impl SerialWorkspace {
                                         }
                                     })),
                             )
-                            // Display Format: [TTY | HEX] or [文本 | HEX | 混合]
+                            // Display Format: [TTY | HEX | TTY+HEX] or [文本 | HEX | 混合]
                             .child(if is_terminal {
-                                let is_hex = self.config.display_mode == DisplayMode::Hex;
+                                let disp = self.config.display_mode;
                                 ButtonGroup::new("tty-view-tabs")
                                     .xsmall()
                                     .compact()
                                     .child(
                                         Button::new("tty-ascii-btn")
+                                            .debug_selector(|| "mode-tty-only".to_string())
                                             .label("TTY")
-                                            .when(!is_hex, |b| b.custom(soft))
-                                            .when(is_hex, |b| b.outline()),
+                                            .when(disp == DisplayMode::Ascii, |b| b.custom(soft))
+                                            .when(disp != DisplayMode::Ascii, |b| b.outline()),
                                     )
                                     .child(
                                         Button::new("tty-hex-btn")
+                                            .debug_selector(|| "mode-hex-only".to_string())
                                             .label("HEX")
-                                            .when(is_hex, |b| b.custom(soft))
-                                            .when(!is_hex, |b| b.outline()),
+                                            .when(disp == DisplayMode::Hex, |b| b.custom(soft))
+                                            .when(disp != DisplayMode::Hex, |b| b.outline()),
+                                    )
+                                    .child(
+                                        Button::new("tty-split-btn")
+                                            .debug_selector(|| "mode-tty-hex".to_string())
+                                            .label(t.tty_hex_split())
+                                            .when(disp == DisplayMode::Mixed, |b| b.custom(soft))
+                                            .when(disp != DisplayMode::Mixed, |b| b.outline()),
                                     )
                                     .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
                                         if let Some(&ix) = ixs.first() {
-                                            this.config.display_mode = if ix == 1 {
-                                                DisplayMode::Hex
-                                            } else {
-                                                DisplayMode::Ascii
+                                            this.config.display_mode = match ix {
+                                                1 => DisplayMode::Hex,
+                                                2 => DisplayMode::Mixed,
+                                                _ => DisplayMode::Ascii,
                                             };
+                                            this.terminal_selection = None;
+                                            this.term_context_menu = None;
                                             this.display_dirty = true;
                                             this.rebuild_display_rows_if_needed();
                                             this.persist_config();
@@ -4021,6 +4220,105 @@ impl SerialWorkspace {
         }
 
         let line_count = self.terminal_screen.total_lines(true).max(1);
+        let is_split = self.config.display_mode == DisplayMode::Mixed;
+
+        // Keep vertical scroll clamped to valid range before rendering both synchronized panes
+        let max_v = self.terminal_max_vscroll();
+        if self.term_vscroll_px > max_v {
+            self.term_vscroll_px = max_v;
+        }
+        let max_tty_h = self.terminal_max_hscroll(SelectionPane::Tty);
+        if self.term_tty_hscroll_px > max_tty_h {
+            self.term_tty_hscroll_px = max_tty_h;
+        }
+        let max_hex_h = self.terminal_max_hscroll(SelectionPane::Hex);
+        if self.term_hex_hscroll_px > max_hex_h {
+            self.term_hex_hscroll_px = max_hex_h;
+        }
+
+        let body = if is_split {
+            let left_tty = self.render_terminal_text_pane(
+                SelectionPane::Tty,
+                line_count,
+                show_cursor,
+                max_tty_h,
+                p,
+                cx,
+            );
+            let right_hex = self.render_terminal_text_pane(
+                SelectionPane::Hex,
+                line_count,
+                false,
+                max_hex_h,
+                p,
+                cx,
+            );
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    h_resizable("tty-hex-split")
+                        .with_state(&self.tty_hex_resize_state)
+                        .child(
+                            resizable_panel().size_range(px(120.)..Pixels::MAX).child(
+                                v_flex()
+                                    .id("tty-split-left")
+                                    .debug_selector(|| "tty-split-left".to_string())
+                                    .size_full()
+                                    .min_w_0()
+                                    .child(
+                                        h_flex()
+                                            .h(px(22.))
+                                            .px_2p5()
+                                            .items_center()
+                                            .bg(p.bg_header)
+                                            .border_b_1()
+                                            .border_color(p.border)
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(p.text_muted)
+                                            .child("TTY"),
+                                    )
+                                    .child(left_tty),
+                            ),
+                        )
+                        .child(
+                            resizable_panel().size_range(px(120.)..Pixels::MAX).child(
+                                v_flex()
+                                    .id("tty-split-right")
+                                    .debug_selector(|| "tty-split-right".to_string())
+                                    .size_full()
+                                    .min_w_0()
+                                    .child(
+                                        h_flex()
+                                            .h(px(22.))
+                                            .px_2p5()
+                                            .items_center()
+                                            .bg(p.bg_header)
+                                            .border_b_1()
+                                            .border_color(p.border)
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(p.text_muted)
+                                            .child("HEX"),
+                                    )
+                                    .child(right_hex),
+                            ),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            self.render_terminal_text_pane(
+                SelectionPane::Tty,
+                line_count,
+                show_cursor,
+                max_tty_h,
+                p,
+                cx,
+            )
+            .into_any_element()
+        };
 
         div()
             .id("terminal-viewport")
@@ -4033,52 +4331,14 @@ impl SerialWorkspace {
             .bg(p.bg_app)
             .border_1()
             .border_color(border_col)
-            .py_1()
-            .cursor_text()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.focus_terminal(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
             .child(self.terminal_capture.clone())
-            .child(
-                uniform_list(
-                    "tty-terminal-lines",
-                    line_count,
-                    cx.processor(move |this, range: Range<usize>, _window, _cx| {
-                        let mut rows = Vec::with_capacity(range.len());
-                        for ix in range {
-                            let line = this.terminal_screen.line_at(ix, show_cursor);
-                            rows.push(
-                                div()
-                                    .id(("tty-line", ix))
-                                    .w_full()
-                                    .h(px(19.))
-                                    .px_2p5()
-                                    .flex()
-                                    .items_center()
-                                    .font_family(platform_mono_font())
-                                    .text_size(px(12.))
-                                    .text_color(p.text_primary)
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .child(line),
-                            );
-                        }
-                        rows
-                    }),
-                )
-                .track_scroll(self.terminal_scroll.clone())
-                .size_full(),
-            )
+            .child(body)
             .when(self.connection.is_open(), |el| {
                 el.child(
                     div()
                         .absolute()
                         .right_2()
-                        .bottom_1()
+                        .bottom_2()
                         .px_1p5()
                         .py_0p5()
                         .rounded(px(3.))
@@ -4096,6 +4356,451 @@ impl SerialWorkspace {
                         .child(header_hint),
                 )
             })
+    }
+
+    /// Renders a clipped, horizontally-scrollable, mouse-selectable terminal text pane
+    /// (used for full-width TTY mode as well as both Left TTY and Right HEX split panes).
+    fn render_terminal_text_pane(
+        &mut self,
+        pane: SelectionPane,
+        line_count: usize,
+        show_cursor: bool,
+        max_hscroll: f32,
+        p: SerialPalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let bounds_slot = match pane {
+            SelectionPane::Tty => self.tty_pane_bounds.clone(),
+            SelectionPane::Hex => self.hex_pane_bounds.clone(),
+        };
+        let hscroll_px = match pane {
+            SelectionPane::Tty => self.term_tty_hscroll_px,
+            SelectionPane::Hex => self.term_hex_hscroll_px,
+        };
+        let vscroll_px = self.term_vscroll_px;
+        let view_h = f32::from(bounds_slot.get().size.height).max(280.0);
+        let view_w = f32::from(bounds_slot.get().size.width).max(160.0);
+
+        let first_row = ((vscroll_px / TERM_ROW_HEIGHT).floor() as usize).min(line_count - 1);
+        let visible_rows = (view_h / TERM_ROW_HEIGHT).ceil() as usize + 2;
+        let end_row = (first_row + visible_rows).min(line_count);
+        let sub_offset_y = -(vscroll_px - first_row as f32 * TERM_ROW_HEIGHT);
+
+        let sel_range = self.terminal_selection.and_then(|s| {
+            if s.pane == pane && !s.is_empty() {
+                Some(s.normalized())
+            } else {
+                None
+            }
+        });
+
+        let text_color = match pane {
+            SelectionPane::Tty => p.text_primary,
+            SelectionPane::Hex => p.text_secondary,
+        };
+
+        let mut rows_col = v_flex().w_full().pt(px(TERM_PAD_Y)).mt(px(sub_offset_y));
+
+        for ix in first_row..end_row {
+            let line = match pane {
+                SelectionPane::Tty => self.terminal_screen.line_at(ix, show_cursor),
+                SelectionPane::Hex => self.terminal_screen.hex_line_at(ix),
+            };
+
+            let row_content = if let Some((s_pos, e_pos)) = sel_range
+                && ix >= s_pos.row
+                && ix <= e_pos.row
+            {
+                let chars: Vec<char> = line.chars().collect();
+                let lo = if ix == s_pos.row {
+                    s_pos.col.min(chars.len())
+                } else {
+                    0
+                };
+                let hi = if ix == e_pos.row {
+                    e_pos.col.min(chars.len())
+                } else {
+                    chars.len()
+                };
+                let prefix: String = chars[..lo].iter().collect();
+                let selected: String = chars[lo..hi].iter().collect();
+                let suffix: String = chars[hi..].iter().collect();
+
+                h_flex()
+                    .whitespace_nowrap()
+                    .ml(px(-hscroll_px))
+                    .child(prefix)
+                    .when(!selected.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .bg(p.primary.opacity(if p.is_dark { 0.36 } else { 0.24 }))
+                                .rounded(px(2.))
+                                .child(selected),
+                        )
+                    })
+                    .child(suffix)
+                    .into_any_element()
+            } else {
+                div()
+                    .whitespace_nowrap()
+                    .ml(px(-hscroll_px))
+                    .child(line)
+                    .into_any_element()
+            };
+
+            rows_col = rows_col.child(
+                div()
+                    .id((
+                        if pane == SelectionPane::Tty {
+                            "tty-line"
+                        } else {
+                            "hex-line"
+                        },
+                        ix,
+                    ))
+                    .w_full()
+                    .h(px(TERM_ROW_HEIGHT))
+                    .px(px(TERM_PAD_X))
+                    .flex()
+                    .items_center()
+                    .font_family(platform_mono_font())
+                    .text_size(px(12.))
+                    .text_color(text_color)
+                    .overflow_hidden()
+                    .child(row_content),
+            );
+        }
+
+        let pane_id = match pane {
+            SelectionPane::Tty => "term-pane-tty",
+            SelectionPane::Hex => "term-pane-hex",
+        };
+        let bounds_for_canvas = bounds_slot.clone();
+
+        // Optional sleek horizontal scrollbar when text overflows pane width
+        let hbar = if max_hscroll > 1.0 {
+            let track_w = (view_w - 16.0).max(40.0);
+            let total_w = view_w + max_hscroll;
+            let thumb_w = ((view_w / total_w) * track_w).clamp(28.0, track_w);
+            let max_thumb_x = (track_w - thumb_w).max(1.0);
+            let thumb_x = (hscroll_px / max_hscroll).clamp(0.0, 1.0) * max_thumb_x;
+
+            Some(
+                div()
+                    .id((pane_id, 999usize))
+                    .h(px(10.))
+                    .w_full()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .bg(p.bg_app)
+                    .border_t_1()
+                    .border_color(p.border.opacity(0.5))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let cur = match pane {
+                                SelectionPane::Tty => this.term_tty_hscroll_px,
+                                SelectionPane::Hex => this.term_hex_hscroll_px,
+                            };
+                            this.term_hscroll_drag = Some(HScrollDrag {
+                                pane,
+                                start_mouse_x: f32::from(ev.position.x),
+                                start_scroll_x: cur,
+                                track_width: max_thumb_x,
+                                max_scroll: max_hscroll,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(5.))
+                            .rounded(px(3.))
+                            .bg(p.border.opacity(0.45))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(thumb_x))
+                                    .top_0()
+                                    .h(px(5.))
+                                    .w(px(thumb_w))
+                                    .rounded(px(3.))
+                                    .bg(p.text_muted.opacity(0.65)),
+                            ),
+                    ),
+            )
+        } else {
+            None
+        };
+
+        v_flex()
+            .id(pane_id)
+            .debug_selector(move || pane_id.to_string())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .size_full()
+            .overflow_hidden()
+            .bg(p.bg_app)
+            .cursor_text()
+            // Capture exact pane bounds on every frame for accurate selection & scroll math
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        bounds_for_canvas.set(bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            // Left mouse down: focus terminal + start character-accurate drag selection
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.term_context_menu = None;
+                    this.focus_terminal(window, cx);
+                    let pos = this.point_to_term_pos(pane, ev.position);
+                    if ev.click_count >= 2 {
+                        // Double-click selects word (or hex byte token) under cursor
+                        let line = match pane {
+                            SelectionPane::Tty => this.terminal_screen.line_at(pos.row, false),
+                            SelectionPane::Hex => this.terminal_screen.hex_line_at(pos.row),
+                        };
+                        let chars: Vec<char> = line.chars().collect();
+                        let idx = pos.col.min(chars.len());
+                        let is_word = |c: char| !c.is_whitespace();
+                        let mut lo = idx;
+                        while lo > 0 && is_word(chars[lo - 1]) {
+                            lo -= 1;
+                        }
+                        let mut hi = idx;
+                        while hi < chars.len() && is_word(chars[hi]) {
+                            hi += 1;
+                        }
+                        this.terminal_selection = Some(TerminalSelection {
+                            pane,
+                            anchor: TermPos {
+                                row: pos.row,
+                                col: lo,
+                            },
+                            focus: TermPos {
+                                row: pos.row,
+                                col: hi,
+                            },
+                        });
+                        this.terminal_selecting = false;
+                    } else {
+                        this.terminal_selection = Some(TerminalSelection {
+                            pane,
+                            anchor: pos,
+                            focus: pos,
+                        });
+                        this.terminal_selecting = true;
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            // Right mouse down: open terminal context menu (Copy / Paste / Select All / Clear)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.terminal_selecting = false;
+                    this.focus_terminal(window, cx);
+                    this.term_context_menu = Some(TerminalContextMenu {
+                        position: ev.position,
+                        pane,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            // Scroll wheel: synchronized vertical scrolling + independent per-pane horizontal scrolling
+            .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, _, cx| {
+                let (mut dx, mut dy) = match ev.delta {
+                    ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
+                    ScrollDelta::Lines(pt) => (pt.x * 24.0, pt.y * TERM_ROW_HEIGHT * 2.0),
+                };
+                // Shift + vertical mouse wheel scrolls horizontally on mice without horizontal tilt
+                if ev.modifiers.shift && dx.abs() < 0.01 && dy.abs() > 0.01 {
+                    dx = dy;
+                    dy = 0.0;
+                }
+                if dy.abs() > 0.01 {
+                    let max_v = this.terminal_max_vscroll();
+                    this.term_vscroll_px = (this.term_vscroll_px - dy).clamp(0.0, max_v);
+                }
+                if dx.abs() > 0.01 {
+                    let max_h = this.terminal_max_hscroll(pane);
+                    match pane {
+                        SelectionPane::Tty => {
+                            this.term_tty_hscroll_px =
+                                (this.term_tty_hscroll_px - dx).clamp(0.0, max_h);
+                        }
+                        SelectionPane::Hex => {
+                            this.term_hex_hscroll_px =
+                                (this.term_hex_hscroll_px - dx).clamp(0.0, max_h);
+                        }
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(rows_col),
+            )
+            .children(hbar)
+    }
+
+    /// Floating right-click context menu for Terminal Mode (Copy / Paste / Select All / Clear).
+    fn render_terminal_context_menu(
+        &mut self,
+        menu: TerminalContextMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = SerialPalette::from_cx(cx, self.config.dark_preset);
+        let t = self.i18n();
+        let has_selection = self.selected_terminal_text().is_some();
+        let has_clipboard = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|s| !s.is_empty());
+        let vp = window.viewport_size();
+        let menu_w = px(152.0);
+        let menu_h = px(136.0);
+        let x = menu
+            .position
+            .x
+            .min((vp.width - menu_w - px(8.)).max(px(8.)))
+            .max(px(8.));
+        let y = menu
+            .position
+            .y
+            .min((vp.height - menu_h - px(8.)).max(px(8.)))
+            .max(px(8.));
+        let pane = menu.pane;
+
+        div()
+            .id("term-ctx-backdrop")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.term_context_menu = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.term_context_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                v_flex()
+                    .id("terminal-context-menu")
+                    .debug_selector(|| "terminal-context-menu".to_string())
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .w(menu_w)
+                    .p_1()
+                    .gap_0p5()
+                    .rounded(px(6.))
+                    .bg(p.bg_app)
+                    .border_1()
+                    .border_color(p.border)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new("ctx-term-copy")
+                            .debug_selector(|| "ctx-term-copy".to_string())
+                            .xsmall()
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .icon(IconName::Copy)
+                            .label(if has_selection {
+                                t.copy_selection()
+                            } else {
+                                t.copy_all()
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.term_context_menu = None;
+                                if let Some(sel) = this.selected_terminal_text() {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(sel));
+                                    this.set_status("Copied selection to clipboard.", false);
+                                    cx.notify();
+                                } else if pane == SelectionPane::Hex {
+                                    let hex = this.terminal_screen.export_all_hex();
+                                    cx.write_to_clipboard(ClipboardItem::new_string(hex));
+                                    this.set_status("Copied HEX to clipboard.", false);
+                                    cx.notify();
+                                } else {
+                                    this.copy_all_logs(cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("ctx-term-paste")
+                            .debug_selector(|| "ctx-term-paste".to_string())
+                            .xsmall()
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .disabled(!has_clipboard)
+                            .icon(IconName::File)
+                            .label(t.paste())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.term_context_menu = None;
+                                this.paste_clipboard_to_terminal(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("ctx-term-select-all")
+                            .debug_selector(|| "ctx-term-select-all".to_string())
+                            .xsmall()
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .icon(IconName::Check)
+                            .label(t.select_all())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.term_context_menu = None;
+                                this.select_all_in_pane(pane, cx);
+                            })),
+                    )
+                    .child(div().my_0p5().h(px(1.)).w_full().bg(p.border))
+                    .child(
+                        Button::new("ctx-term-clear")
+                            .debug_selector(|| "ctx-term-clear".to_string())
+                            .xsmall()
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .icon(IconName::Delete)
+                            .label(t.clear())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.term_context_menu = None;
+                                this.clear_terminal(cx);
+                            })),
+                    ),
+            )
     }
 
     fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
@@ -5110,6 +5815,26 @@ impl SerialWorkspace {
 
 impl Render for SerialWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.term_char_width_measured {
+            self.term_char_width_measured = true;
+            let run = TextRun {
+                len: 10,
+                font: font(platform_mono_font()),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped =
+                window
+                    .text_system()
+                    .shape_line("MMMMMMMMMM".into(), px(12.), &[run], None);
+            let measured = f32::from(shaped.width) / 10.0;
+            if (4.0..=16.0).contains(&measured) {
+                self.term_char_width_px = measured;
+            }
+        }
+
         if self.pending_focus_terminal {
             self.pending_focus_terminal = false;
             let handle = self.terminal_capture.focus_handle(cx);
@@ -5126,6 +5851,9 @@ impl Render for SerialWorkspace {
         } else {
             None
         };
+        let term_ctx_menu = self
+            .term_context_menu
+            .map(|menu| self.render_terminal_context_menu(menu, window, cx));
 
         div()
             .id("serial-workspace-root")
@@ -5141,8 +5869,65 @@ impl Render for SerialWorkspace {
             .size_full()
             .bg(p.bg_app)
             .text_color(p.text_primary)
-            // Intercept keystrokes when Settings modal is open (for shortcut recording or Escape close)
+            // Global mouse drag tracking for terminal character selection & horizontal scrollbar drag
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if let Some(drag) = this.term_hscroll_drag {
+                    let delta_mouse = f32::from(ev.position.x) - drag.start_mouse_x;
+                    let ratio = delta_mouse / drag.track_width.max(1.0);
+                    let next =
+                        (drag.start_scroll_x + ratio * drag.max_scroll).clamp(0.0, drag.max_scroll);
+                    match drag.pane {
+                        SelectionPane::Tty => this.term_tty_hscroll_px = next,
+                        SelectionPane::Hex => this.term_hex_hscroll_px = next,
+                    }
+                    cx.notify();
+                    return;
+                }
+                if this.terminal_selecting
+                    && let Some(mut sel) = this.terminal_selection
+                {
+                    let next_focus = this.point_to_term_pos(sel.pane, ev.position);
+                    if sel.focus != next_focus {
+                        sel.focus = next_focus;
+                        this.terminal_selection = Some(sel);
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    let mut changed = false;
+                    if this.term_hscroll_drag.is_some() {
+                        this.term_hscroll_drag = None;
+                        changed = true;
+                    }
+                    if this.terminal_selecting {
+                        this.terminal_selecting = false;
+                        if let Some(sel) = this.terminal_selection
+                            && sel.is_empty()
+                        {
+                            this.terminal_selection = None;
+                        }
+                        changed = true;
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                }),
+            )
+            // Intercept keystrokes when Settings modal or Context Menu is open
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if this.term_context_menu.is_some()
+                    && ev.keystroke.key == "escape"
+                    && !ev.keystroke.modifiers.modified()
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    this.term_context_menu = None;
+                    cx.notify();
+                    return;
+                }
                 if !this.show_settings {
                     return;
                 }
@@ -5231,5 +6016,6 @@ impl Render for SerialWorkspace {
                     ),
             )
             .children(settings_modal)
+            .children(term_ctx_menu)
     }
 }

@@ -2,7 +2,7 @@
 
 # gpui-serial
 
-[![Build Status](https://github.com/orgaworl/gpui-serial/actions/workflows/ci.yml/badge.svg)](https://github.com/orgaworl/gpui-serial/actions/workflows/ci.yml)
+[![Release](https://github.com/orgaworl/gpui-serial/actions/workflows/release.yml/badge.svg)](https://github.com/orgaworl/gpui-serial/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational)](#installation)
 [![Rust](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](Cargo.toml)
@@ -21,7 +21,7 @@ It organizes serial & display configuration on the **left**, an interactive **VT
 ## Highlights
 
 * **Three-Column Resizable Workbench (`gpui-component`)** — Cleanly partitioned into draggable **Left Serial & Display Config**, **Center Terminal + Manual Composer**, and **Right Quick-Send Presets** panels. Built on `gpui-component` (`Input`, `Resizable`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with a calm Daylight default theme, selectable **Nord** & **One Dark** dark palettes, **customizable keyboard shortcuts** in **Settings** (`Cmd/Ctrl-,`), and instant **Light / Dark** & **Chinese / English (`中文` / `EN`)** runtime switching.
-* **Interactive Terminal + Multi-Line Composer** — Opens directly in **Terminal Mode** (live keystrokes, `\r` carriage-return overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys, or toggle to **Framed Log Mode** with millisecond timestamps & HEX/Mixed inspector), paired with an auto-growing manual input panel (`Enter` to send, `Shift+Enter` for newline, customizable in Settings) and one-click **`+ Add Preset`** (`Cmd-B` / `Ctrl-B`).
+* **Interactive Terminal + Synchronized TTY|HEX Split + Multi-Line Composer** — Opens directly in **Terminal Mode** (live keystrokes, `\r` carriage-return overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys, drag-to-select characters + right-click **Copy / Paste / Select All / Clear** menu, or switch to **`TTY+HEX`** side-by-side split view with a draggable divider, horizontal scrolling, and strict 1-to-1 line-to-HEX alignment), paired with an auto-growing manual input panel (`Enter` to send, `Shift+Enter` for newline, customizable in Settings) and one-click **`+ Add Preset`** (`Cmd-B` / `Ctrl-B`).
 * **Per-Preset Manual & Periodic Auto-Send** — Every quick-send preset card in the right column supports in-place editing and can run in **Manual** one-shot mode (`Send`) or **Periodic Timer** mode (`10 ms` – `3600 s`, `Start` / `Stop`), allowing multiple independent periodic polling or heartbeat timers concurrently.
 * **Multi-Encoding Engine** — First-class RX decoding and TX encoding across 10 character sets: `UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, and `UTF-16BE`.
 * **Blazingly Fast & Memory-Safe** — Rendered at 120 FPS on Metal, DirectX, and Vulkan/Wayland/X11 with a virtualized list (`10,000` frames / `16 MiB` ring-buffer cap), built-in `loopback://virtual` simulator, macOS `socat`/QEMU PTY compatibility, log saving (`.log` & `.bin`), chunked file streaming, and hot-plug auto-reconnect.
@@ -150,7 +150,7 @@ The selected encoding applies symmetrically to **incoming RX decoding**, **outgo
 
 ### Display Formats, Framing, and Log Export
 
-* **`[ TTY | HEX ]` / `[ Text | HEX | Mix ]`** — Switch instantaneously between decoded console text, uppercase hex bytes, or side-by-side `HEX | Text` dump.
+* **`[ TTY | HEX | TTY+HEX ]` / `[ Text | HEX | Mix ]`** — Switch instantaneously between decoded console text, uppercase hex bytes, or a synchronized **TTY | HEX** side-by-side split pane with a draggable divider, independent horizontal scrolling, and strict 1-to-1 row correspondence. Drag-select any text or HEX bytes and right-click for **Copy / Paste / Select All / Clear**.
 * **`LF+40ms ▾` Framing** — Choose `Line (\n + 40ms idle)` (splits lines while flushing trailing prompts like `uart:~$ ` after `40 ms`), `10 / 20 / 50 ms` packet gap timeout, or `0 ms` raw chunks.
 * **`Pause` (`暂停`)** — Freezes the viewport for inspection while background capture and live wire byte/throughput counters keep running.
 * **`Save ▾` (`保存 ▾` / `Cmd/Ctrl-S`)** — Export either formatted text logs (`.log`) or raw received bytes (`.bin`).

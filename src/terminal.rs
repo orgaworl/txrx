@@ -1,10 +1,17 @@
 //! Interactive VT100/ANSI-lite serial terminal screen buffer for Terminal Mode.
 
-use crate::protocol::{CharEncoding, decode_bytes_with_encoding};
+use crate::protocol::{CharEncoding, decode_bytes_with_encoding, format_hex_upper};
 use std::collections::VecDeque;
 
 const DEFAULT_MAX_TERMINAL_LINES: usize = 5_000;
 const MAX_LINE_CHARS: usize = 1024;
+const MAX_LINE_RAW_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, Default)]
+struct TerminalLine {
+    text: String,
+    raw_bytes: Vec<u8>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnsiState {
@@ -14,11 +21,13 @@ enum AnsiState {
 }
 
 /// Interactive line-oriented terminal emulator handling `\r`, `\n`, `\x08`, `\t`,
-/// ANSI CSI SGR color stripping, `\x1b[2J` screen clear, and `\x1b[K` erase-to-EOL.
+/// ANSI CSI SGR color stripping, `\x1b[2J` screen clear, `\x1b[K` erase-to-EOL,
+/// and exact 1-to-1 per-line raw wire bytes for synchronized TTY + HEX split display.
 #[derive(Debug)]
 pub struct TerminalScreen {
-    lines: VecDeque<String>,
+    lines: VecDeque<TerminalLine>,
     active_line: Vec<char>,
+    active_raw_bytes: Vec<u8>,
     cursor_col: usize,
     max_lines: usize,
     ansi_state: AnsiState,
@@ -37,6 +46,7 @@ impl TerminalScreen {
         Self {
             lines: VecDeque::with_capacity(512),
             active_line: Vec::with_capacity(128),
+            active_raw_bytes: Vec::with_capacity(256),
             cursor_col: 0,
             max_lines: max_lines.max(100),
             ansi_state: AnsiState::Ground,
@@ -48,6 +58,7 @@ impl TerminalScreen {
     pub fn clear(&mut self) {
         self.lines.clear();
         self.active_line.clear();
+        self.active_raw_bytes.clear();
         self.cursor_col = 0;
         self.ansi_state = AnsiState::Ground;
         self.csi_params.clear();
@@ -55,11 +66,12 @@ impl TerminalScreen {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.active_line.is_empty()
+        self.lines.is_empty() && self.active_line.is_empty() && self.active_raw_bytes.is_empty()
     }
 
     /// Feeds incoming raw UART bytes, decoding with `encoding` while preserving
-    /// split multi-byte UTF-8 / UTF-16 trailing fragments across OS read chunks.
+    /// split multi-byte UTF-8 / UTF-16 trailing fragments across OS read chunks
+    /// and recording exact per-line raw bytes for 1-to-1 TTY <-> HEX display.
     pub fn feed_bytes(&mut self, chunk: &[u8], encoding: CharEncoding) {
         if chunk.is_empty() {
             return;
@@ -70,15 +82,29 @@ impl TerminalScreen {
         if split_at == 0 {
             if self.pending_multibyte.len() >= 8 {
                 let raw = std::mem::take(&mut self.pending_multibyte);
-                let text = decode_bytes_with_encoding(&raw, encoding);
-                self.feed_str(&text);
+                self.feed_complete_bytes(&raw, encoding);
             }
             return;
         }
 
         let complete: Vec<u8> = self.pending_multibyte.drain(..split_at).collect();
-        let text = decode_bytes_with_encoding(&complete, encoding);
-        self.feed_str(&text);
+        self.feed_complete_bytes(&complete, encoding);
+    }
+
+    fn feed_complete_bytes(&mut self, complete: &[u8], encoding: CharEncoding) {
+        for segment in split_encoded_line_segments(complete, encoding) {
+            self.push_active_raw_bytes(segment);
+            let text = decode_bytes_with_encoding(segment, encoding);
+            self.feed_str(&text);
+        }
+    }
+
+    fn push_active_raw_bytes(&mut self, bytes: &[u8]) {
+        let remaining = MAX_LINE_RAW_BYTES.saturating_sub(self.active_raw_bytes.len());
+        if remaining > 0 {
+            let take = bytes.len().min(remaining);
+            self.active_raw_bytes.extend_from_slice(&bytes[..take]);
+        }
     }
 
     pub fn feed_str(&mut self, text: &str) {
@@ -159,8 +185,9 @@ impl TerminalScreen {
     }
 
     fn commit_active_line(&mut self) {
-        let line: String = self.active_line.iter().collect();
-        self.lines.push_back(line);
+        let text: String = self.active_line.iter().collect();
+        let raw_bytes = std::mem::take(&mut self.active_raw_bytes);
+        self.lines.push_back(TerminalLine { text, raw_bytes });
         while self.lines.len() > self.max_lines {
             self.lines.pop_front();
         }
@@ -175,6 +202,7 @@ impl TerminalScreen {
                 if self.csi_params == "2" || self.csi_params == "3" {
                     self.lines.clear();
                     self.active_line.clear();
+                    self.active_raw_bytes.clear();
                     self.cursor_col = 0;
                 }
             }
@@ -204,7 +232,7 @@ impl TerminalScreen {
 
     /// Total visual line count including the active cursor line when non-empty or connected.
     pub fn total_lines(&self, show_cursor_line: bool) -> usize {
-        if show_cursor_line || !self.active_line.is_empty() {
+        if show_cursor_line || !self.active_line.is_empty() || !self.active_raw_bytes.is_empty() {
             self.lines.len() + 1
         } else {
             self.lines.len()
@@ -213,8 +241,8 @@ impl TerminalScreen {
 
     /// Renders line `index`, optionally inserting a block cursor glyph on the active bottom line.
     pub fn line_at(&self, index: usize, show_cursor: bool) -> String {
-        if index < self.lines.len() {
-            return self.lines[index].clone();
+        if let Some(line) = self.lines.get(index) {
+            return line.text.clone();
         }
 
         if !show_cursor {
@@ -234,10 +262,105 @@ impl TerminalScreen {
         out
     }
 
+    /// Returns the exact raw wire bytes corresponding to terminal line `index`.
+    pub fn raw_bytes_at(&self, index: usize) -> &[u8] {
+        if let Some(line) = self.lines.get(index) {
+            &line.raw_bytes
+        } else if index == self.lines.len() {
+            &self.active_raw_bytes
+        } else {
+            &[]
+        }
+    }
+
+    /// Returns uppercase space-separated HEX bytes corresponding 1-to-1 with terminal line `index`.
+    pub fn hex_line_at(&self, index: usize) -> String {
+        let raw = self.raw_bytes_at(index);
+        if raw.is_empty() {
+            String::new()
+        } else {
+            format_hex_upper(raw)
+        }
+    }
+
+    /// Returns the maximum visual column width across all buffered lines for horizontal scrolling.
+    pub fn max_visual_cols(&self, hex_pane: bool) -> usize {
+        let mut max_cols = 0usize;
+        if hex_pane {
+            for line in &self.lines {
+                let len = line.raw_bytes.len();
+                let cols = if len == 0 { 0 } else { len * 3 - 1 };
+                max_cols = max_cols.max(cols);
+            }
+            let active_len = self.active_raw_bytes.len();
+            let active_cols = if active_len == 0 {
+                0
+            } else {
+                active_len * 3 - 1
+            };
+            max_cols = max_cols.max(active_cols);
+        } else {
+            for line in &self.lines {
+                max_cols = max_cols.max(str_visual_cols(&line.text));
+            }
+            let active_text: String = self.active_line.iter().collect();
+            max_cols = max_cols.max(str_visual_cols(&active_text) + 1);
+        }
+        max_cols
+    }
+
+    /// Extracts selected text across `[start_row..=end_row]` using character indices in either
+    /// the TTY pane (`hex_pane = false`) or the synchronized HEX pane (`hex_pane = true`).
+    pub fn extract_selection(
+        &self,
+        start_row: usize,
+        start_col: usize,
+        end_row: usize,
+        end_col: usize,
+        hex_pane: bool,
+    ) -> String {
+        let total = self.total_lines(true);
+        if total == 0 {
+            return String::new();
+        }
+        let s_row = start_row.min(total - 1);
+        let e_row = end_row.min(total - 1);
+        let (r0, c0, r1, c1) = if (s_row, start_col) <= (e_row, end_col) {
+            (s_row, start_col, e_row, end_col)
+        } else {
+            (e_row, end_col, s_row, start_col)
+        };
+
+        let mut out = String::new();
+        for row in r0..=r1 {
+            let line = if hex_pane {
+                self.hex_line_at(row)
+            } else {
+                self.line_at(row, false)
+            };
+            let chars: Vec<char> = line.chars().collect();
+            let lo = if row == r0 { c0.min(chars.len()) } else { 0 };
+            let hi = if row == r1 {
+                c1.min(chars.len())
+            } else {
+                chars.len()
+            };
+            if lo < hi {
+                for &ch in &chars[lo..hi] {
+                    out.push(ch);
+                }
+            }
+            if row < r1 {
+                out.push('\n');
+            }
+        }
+        out
+    }
+
     pub fn export_all_text(&self) -> String {
         let mut out = String::with_capacity(self.lines.len() * 40);
         for line in &self.lines {
-            out.push_str(line);
+            out.push_str(&line.text);
             out.push('\n');
         }
         if !self.active_line.is_empty() {
@@ -247,6 +370,105 @@ impl TerminalScreen {
         }
         out
     }
+
+    pub fn export_all_hex(&self) -> String {
+        let total = self.total_lines(false);
+        let mut out = String::with_capacity(total * 48);
+        for row in 0..total {
+            out.push_str(&self.hex_line_at(row));
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// Visual monospace column width of a character (`2` for wide CJK glyphs, `1` otherwise).
+pub fn char_visual_width(ch: char) -> usize {
+    let cp = ch as u32;
+    let wide = (0x1100..=0x115F).contains(&cp)
+        || (0x2E80..=0xA4CF).contains(&cp)
+        || (0xAC00..=0xD7A3).contains(&cp)
+        || (0xF900..=0xFAFF).contains(&cp)
+        || (0xFE10..=0xFE19).contains(&cp)
+        || (0xFE30..=0xFE6F).contains(&cp)
+        || (0xFF00..=0xFF60).contains(&cp)
+        || (0xFFE0..=0xFFE6).contains(&cp)
+        || (0x20000..=0x2FFFD).contains(&cp)
+        || (0x30000..=0x3FFFD).contains(&cp);
+    if wide { 2 } else { 1 }
+}
+
+/// Total visual monospace column width of `text`.
+pub fn str_visual_cols(text: &str) -> usize {
+    text.chars().map(char_visual_width).sum()
+}
+
+/// Maps a floating-point monospace column offset back to a character index in `text`.
+pub fn visual_col_to_char_idx(text: &str, target_col: f32) -> usize {
+    if target_col <= 0.0 {
+        return 0;
+    }
+    let mut acc = 0.0f32;
+    for (idx, ch) in text.chars().enumerate() {
+        let w = char_visual_width(ch) as f32;
+        if target_col < acc + w * 0.5 {
+            return idx;
+        }
+        acc += w;
+    }
+    text.chars().count()
+}
+
+/// Splits an encoded byte slice right after each newline code unit so each line's
+/// raw bytes map 1-to-1 to its rendered `TerminalLine`.
+fn split_encoded_line_segments(buf: &[u8], encoding: CharEncoding) -> Vec<&[u8]> {
+    if buf.is_empty() {
+        return Vec::new();
+    }
+    let mut segments = Vec::new();
+    match encoding {
+        CharEncoding::Utf16Le => {
+            let mut start = 0usize;
+            let mut i = 0usize;
+            while i + 1 < buf.len() {
+                if buf[i] == 0x0A && buf[i + 1] == 0x00 {
+                    segments.push(&buf[start..i + 2]);
+                    start = i + 2;
+                }
+                i += 2;
+            }
+            if start < buf.len() {
+                segments.push(&buf[start..]);
+            }
+        }
+        CharEncoding::Utf16Be => {
+            let mut start = 0usize;
+            let mut i = 0usize;
+            while i + 1 < buf.len() {
+                if buf[i] == 0x00 && buf[i + 1] == 0x0A {
+                    segments.push(&buf[start..i + 2]);
+                    start = i + 2;
+                }
+                i += 2;
+            }
+            if start < buf.len() {
+                segments.push(&buf[start..]);
+            }
+        }
+        _ => {
+            let mut start = 0usize;
+            for (i, &b) in buf.iter().enumerate() {
+                if b == b'\n' {
+                    segments.push(&buf[start..=i]);
+                    start = i + 1;
+                }
+            }
+            if start < buf.len() {
+                segments.push(&buf[start..]);
+            }
+        }
+    }
+    segments
 }
 
 /// Computes the byte index up to which `buf` ends on a complete character boundary for `encoding`.
@@ -316,5 +538,25 @@ mod tests {
         term.feed_bytes(&[0xAE, 0xBF], CharEncoding::Gbk);
         term.feed_bytes(&[0xDA, b'\n'], CharEncoding::Gbk);
         assert_eq!(term.line_at(0, false), "串口");
+        assert_eq!(term.hex_line_at(0), "B4 AE BF DA 0A");
+    }
+
+    #[test]
+    fn preserves_exact_one_to_one_line_hex_correspondence_and_selection() {
+        let mut term = TerminalScreen::new(100);
+        term.feed_bytes(b"whoami\r\nls\r\nprompt>", CharEncoding::Utf8);
+
+        assert_eq!(term.total_lines(true), 3);
+        assert_eq!(term.line_at(0, false), "whoami");
+        assert_eq!(term.hex_line_at(0), "77 68 6F 61 6D 69 0D 0A");
+        assert_eq!(term.line_at(1, false), "ls");
+        assert_eq!(term.hex_line_at(1), "6C 73 0D 0A");
+        assert_eq!(term.line_at(2, false), "prompt>");
+        assert_eq!(term.hex_line_at(2), "70 72 6F 6D 70 74 3E");
+
+        // Single-line and multi-line selection extraction across both TTY and HEX panes
+        assert_eq!(term.extract_selection(0, 0, 0, 6, false), "whoami");
+        assert_eq!(term.extract_selection(0, 3, 1, 2, false), "ami\nls");
+        assert_eq!(term.extract_selection(1, 0, 1, 5, true), "6C 73");
     }
 }

@@ -150,6 +150,21 @@ impl I18n {
     pub fn copy(self) -> &'static str {
         self.pick("复制", "Copy")
     }
+    pub fn copy_selection(self) -> &'static str {
+        self.pick("复制选中", "Copy Selection")
+    }
+    pub fn copy_all(self) -> &'static str {
+        self.pick("复制全部", "Copy All")
+    }
+    pub fn paste(self) -> &'static str {
+        self.pick("粘贴", "Paste")
+    }
+    pub fn select_all(self) -> &'static str {
+        self.pick("全选", "Select All")
+    }
+    pub fn tty_hex_split(self) -> &'static str {
+        self.pick("TTY+HEX", "TTY+HEX")
+    }
     pub fn save(self) -> &'static str {
         self.pick("保存", "Save")
     }

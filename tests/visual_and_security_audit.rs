@@ -639,6 +639,150 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         "Pressing Enter in the bottom input box must transmit the payload"
     );
 
+    // 1c. Verify simultaneous TTY+HEX split view, draggable divider, horizontal scroll, drag selection, and right-click context menu!
+    let split_btn = vcx
+        .debug_bounds("mode-tty-hex")
+        .expect("TTY+HEX split toggle button");
+    vcx.simulate_click(split_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.display_mode),
+        DisplayMode::Mixed
+    );
+
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.clear_terminal(cx);
+        w.terminal_screen.feed_bytes(
+            b"whoami_long_serial_output_for_hscroll_test_0123456789_abcdefghij\r\nsecond_line\r\n",
+            CharEncoding::Utf8,
+        );
+        cx.notify();
+    });
+    vcx.run_until_parked();
+
+    // Verify Left TTY and Right HEX panes are side-by-side and divider is draggable
+    let tty_split = vcx
+        .debug_bounds("tty-split-left")
+        .expect("Left TTY split pane");
+    let hex_split = vcx
+        .debug_bounds("tty-split-right")
+        .expect("Right HEX split pane");
+    assert!(
+        tty_split.right() <= hex_split.left() + px(2.0),
+        "TTY left pane overlapped HEX right pane: tty={tty_split:?}, hex={hex_split:?}"
+    );
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.terminal_screen.line_at(1, false)),
+        "second_line"
+    );
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.terminal_screen.hex_line_at(1)),
+        "73 65 63 6F 6E 64 5F 6C 69 6E 65 0D 0A"
+    );
+
+    // Drag TTY|HEX divider rightward and confirm TTY pane widens
+    let tty_w_before = tty_split.size.width;
+    let mid_y = tty_split.center().y;
+    let div_x = tty_split.right();
+    vcx.simulate_mouse_move(point(div_x, mid_y), None, Modifiers::none());
+    vcx.simulate_mouse_down(
+        point(div_x, mid_y),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(
+        point(div_x + px(8.), mid_y),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(
+        point(div_x + px(48.), mid_y),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(
+        point(div_x + px(48.), mid_y),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    let tty_w_after = vcx.debug_bounds("tty-split-left").unwrap().size.width;
+    assert!(
+        tty_w_after > tty_w_before + px(15.),
+        "Dragging TTY|HEX divider should widen Left TTY pane: before={tty_w_before:?}, after={tty_w_after:?}"
+    );
+
+    // Horizontal scroll inside TTY pane moves term_tty_hscroll_px independently of HEX pane
+    let tty_pane = vcx.debug_bounds("term-pane-tty").unwrap();
+    vcx.simulate_event(gpui::ScrollWheelEvent {
+        position: tty_pane.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(-60.), px(0.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    vcx.run_until_parked();
+    assert!(
+        ws.read_with(&vcx, |w, _| w.term_tty_hscroll_px > 10.0
+            && w.term_hex_hscroll_px == 0.0),
+        "Horizontal wheel in TTY pane should slide only TTY horizontally"
+    );
+
+    // Reset horizontal scroll, drag-select characters on row 0, and copy via Right-Click Context Menu!
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.term_tty_hscroll_px = 0.0;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let tty_pane = vcx.debug_bounds("term-pane-tty").unwrap();
+    let sel_start = point(tty_pane.left() + px(10.), tty_pane.top() + px(12.));
+    let sel_end = point(tty_pane.left() + px(60.), tty_pane.top() + px(12.));
+    vcx.simulate_mouse_down(sel_start, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(sel_end, Some(gpui::MouseButton::Left), Modifiers::none());
+    vcx.simulate_mouse_up(sel_end, gpui::MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+
+    let selected = ws.read_with(&vcx, |w, _| w.selected_terminal_text());
+    assert!(
+        selected.as_deref().is_some_and(|s| s.starts_with("who")),
+        "Mouse drag selection in terminal should capture 'who...', got: {selected:?}"
+    );
+
+    // Right-click inside TTY pane -> open context menu -> click Copy Selection
+    vcx.simulate_mouse_down(sel_end, gpui::MouseButton::Right, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("terminal-context-menu").is_some(),
+        "Right-click should open terminal-context-menu"
+    );
+    let copy_ctx = vcx.debug_bounds("ctx-term-copy").unwrap();
+    vcx.simulate_click(copy_ctx.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let clip = vcx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(clip, selected);
+
+    // Right-click -> Paste transmits clipboard text over loopback
+    let tx_before_paste = ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames);
+    vcx.simulate_mouse_down(sel_end, gpui::MouseButton::Right, Modifiers::none());
+    vcx.run_until_parked();
+    let paste_ctx = vcx.debug_bounds("ctx-term-paste").unwrap();
+    vcx.simulate_click(paste_ctx.center(), Modifiers::none());
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames > tx_before_paste) {
+            break;
+        }
+    }
+    assert!(
+        ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames > tx_before_paste),
+        "Right-click Paste must transmit clipboard contents to the connected serial port"
+    );
+
+    // Switch back to TTY-only mode before continuing
+    let tty_only_btn = vcx.debug_bounds("mode-tty-only").unwrap();
+    vcx.simulate_click(tty_only_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+
     // 2. Switch encoding to GBK and verify genuine 8-byte GBK + CRLF transmission & decoding
     ws.update_in(&mut vcx, |w, window, cx| {
         w.clear_terminal(cx);
