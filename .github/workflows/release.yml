@@ -20,15 +20,15 @@ jobs:
           - os: macos-latest
             target: macos-aarch64
             bin: txrx
-            archive: tar.gz
+            ext: ""
           - os: ubuntu-latest
             target: linux-x86_64
             bin: txrx
-            archive: tar.gz
+            ext: ""
           - os: windows-latest
             target: windows-x86_64
             bin: txrx.exe
-            archive: zip
+            ext: ".exe"
 
     steps:
       - name: Checkout repository
@@ -77,32 +77,23 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release
 
-      - name: Package release archive (Unix)
+      - name: Stage release binary (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME:-dev}"
-          NAME="txrx-${TAG}-${{ matrix.target }}"
-          mkdir -p "dist/${NAME}"
-          cp "target/release/${{ matrix.bin }}" "dist/${NAME}/"
-          cp README.md LICENSE "dist/${NAME}/"
-          (cd dist && tar -czf "${NAME}.tar.gz" "${NAME}")
-          rm -rf "dist/${NAME}"
-          (cd dist && (sha256sum "${NAME}.tar.gz" 2>/dev/null || shasum -a 256 "${NAME}.tar.gz") > "${NAME}.tar.gz.sha256")
+          OUT="dist/txrx-${TAG}-${{ matrix.target }}${{ matrix.ext }}"
+          mkdir -p dist
+          cp "target/release/${{ matrix.bin }}" "${OUT}"
+          chmod +x "${OUT}"
 
-      - name: Package release archive (Windows)
+      - name: Stage release binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
-          $name = "txrx-$tag-${{ matrix.target }}"
-          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
-          Copy-Item "target/release/${{ matrix.bin }}" "dist/$name/"
-          Copy-Item "README.md", "LICENSE" "dist/$name/"
-          Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip" -Force
-          Remove-Item -Recurse -Force "dist/$name"
-          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii "dist/$name.zip.sha256"
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Copy-Item "target/release/${{ matrix.bin }}" "dist/txrx-$tag-${{ matrix.target }}${{ matrix.ext }}"
 
       - name: Upload release asset
         uses: actions/upload-artifact@v4
