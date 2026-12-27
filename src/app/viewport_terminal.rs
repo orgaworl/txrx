@@ -183,7 +183,6 @@ impl SerialWorkspace {
                                         .icon(IconName::File)
                                         .label(t.save())
                                         .dropdown_menu_with_anchor(Corner::TopRight, {
-                                            let ws = ws.clone();
                                             let save_txt = t.save_text_log().to_string();
                                             let save_bin = t.save_raw_bin().to_string();
                                             move |menu, _, _| {
@@ -635,103 +634,126 @@ impl SerialWorkspace {
                 SelectionPane::Tty => self.terminal_screen.line_at(ix, show_cursor),
                 SelectionPane::Hex => self.terminal_screen.hex_line_at(ix),
             };
-            let origins = if colorize {
-                match pane {
-                    SelectionPane::Tty => self.terminal_screen.tty_char_origins(ix, show_cursor),
-                    SelectionPane::Hex => self.terminal_screen.hex_char_origins(ix),
-                }
-            } else {
-                Vec::new()
-            };
 
             let row_has_sel = sel_range.is_some_and(|(s, e)| ix >= s.row && ix <= e.row);
-            let row_hits: Vec<TerminalMatch> = if self.show_search_bar {
-                self.search_matches
-                    .iter()
-                    .copied()
-                    .filter(|m| m.row == ix && m.in_hex == in_hex)
-                    .collect()
+
+            // O(log M) slice of search matches for row `ix` (matches are sorted by row)
+            let row_hits_slice: &[TerminalMatch] =
+                if self.show_search_bar && !self.search_matches.is_empty() {
+                    let start = self.search_matches.partition_point(|m| m.row < ix);
+                    let end = self.search_matches[start..].partition_point(|m| m.row == ix) + start;
+                    &self.search_matches[start..end]
+                } else {
+                    &[]
+                };
+            let row_has_hits = row_hits_slice.iter().any(|m| m.in_hex == in_hex);
+
+            // Fast zero-allocation single-div path when no selection/search hit lands on this row
+            // AND either RX/TX coloring is off or the entire line shares a single ByteOrigin.
+            let uniform_origin = if colorize {
+                self.terminal_screen
+                    .uniform_origin_at(ix, show_cursor, in_hex)
             } else {
-                Vec::new()
+                None
             };
 
-            let row_content = if !row_has_sel && row_hits.is_empty() && !colorize {
-                div()
-                    .whitespace_nowrap()
-                    .ml(px(-hscroll_px))
-                    .child(line)
-                    .into_any_element()
-            } else {
-                let chars: Vec<char> = line.chars().collect();
-                let (sel_lo, sel_hi) = if let Some((s_pos, e_pos)) = sel_range
-                    && ix >= s_pos.row
-                    && ix <= e_pos.row
-                {
-                    let lo = if ix == s_pos.row {
-                        s_pos.col.min(chars.len())
-                    } else {
-                        0
+            let row_content =
+                if !row_has_sel && !row_has_hits && (!colorize || uniform_origin.is_some()) {
+                    let fg = match uniform_origin {
+                        Some(ByteOrigin::Rx) => p.rx,
+                        Some(ByteOrigin::Tx) => p.tx,
+                        None => text_color,
                     };
-                    let hi = if ix == e_pos.row {
-                        e_pos.col.min(chars.len())
-                    } else {
-                        chars.len()
-                    };
-                    (lo, hi)
+                    div()
+                        .whitespace_nowrap()
+                        .ml(px(-hscroll_px))
+                        .text_color(fg)
+                        .child(line)
+                        .into_any_element()
                 } else {
-                    (0, 0)
-                };
-
-                // Coalesce consecutive characters sharing identical (fg, bg) into minimal spans
-                let mut spans: Vec<(String, gpui::Hsla, Option<gpui::Hsla>)> = Vec::new();
-                for (ci, &ch) in chars.iter().enumerate() {
-                    let fg = if colorize {
-                        match origins.get(ci).copied().unwrap_or(ByteOrigin::Rx) {
-                            ByteOrigin::Rx => p.rx,
-                            ByteOrigin::Tx => p.tx,
+                    let origins = if colorize {
+                        match pane {
+                            SelectionPane::Tty => {
+                                self.terminal_screen.tty_char_origins(ix, show_cursor)
+                            }
+                            SelectionPane::Hex => self.terminal_screen.hex_char_origins(ix),
                         }
                     } else {
-                        text_color
+                        Vec::new()
+                    };
+                    let chars: Vec<char> = line.chars().collect();
+                    let (sel_lo, sel_hi) = if let Some((s_pos, e_pos)) = sel_range
+                        && ix >= s_pos.row
+                        && ix <= e_pos.row
+                    {
+                        let lo = if ix == s_pos.row {
+                            s_pos.col.min(chars.len())
+                        } else {
+                            0
+                        };
+                        let hi = if ix == e_pos.row {
+                            e_pos.col.min(chars.len())
+                        } else {
+                            chars.len()
+                        };
+                        (lo, hi)
+                    } else {
+                        (0, 0)
                     };
 
-                    let bg = if ci >= sel_lo && ci < sel_hi {
-                        Some(sel_bg)
-                    } else if let Some(act) = active_search_hit
-                        && act.row == ix
-                        && act.in_hex == in_hex
-                        && ci >= act.col_start
-                        && ci < act.col_end
-                    {
-                        Some(active_hit_bg)
-                    } else if row_hits.iter().any(|m| ci >= m.col_start && ci < m.col_end) {
-                        Some(hit_bg)
-                    } else {
-                        None
-                    };
+                    // Coalesce consecutive characters sharing identical (fg, bg) into minimal spans
+                    let mut spans: Vec<(String, gpui::Hsla, Option<gpui::Hsla>)> = Vec::new();
+                    for (ci, &ch) in chars.iter().enumerate() {
+                        let fg = if colorize {
+                            match origins.get(ci).copied().unwrap_or(ByteOrigin::Rx) {
+                                ByteOrigin::Rx => p.rx,
+                                ByteOrigin::Tx => p.tx,
+                            }
+                        } else {
+                            text_color
+                        };
 
-                    if let Some(last) = spans.last_mut()
-                        && last.1 == fg
-                        && last.2 == bg
-                    {
-                        last.0.push(ch);
-                    } else {
-                        let mut s = String::with_capacity(16);
-                        s.push(ch);
-                        spans.push((s, fg, bg));
+                        let bg = if ci >= sel_lo && ci < sel_hi {
+                            Some(sel_bg)
+                        } else if let Some(act) = active_search_hit
+                            && act.row == ix
+                            && act.in_hex == in_hex
+                            && ci >= act.col_start
+                            && ci < act.col_end
+                        {
+                            Some(active_hit_bg)
+                        } else if row_hits_slice
+                            .iter()
+                            .any(|m| m.in_hex == in_hex && ci >= m.col_start && ci < m.col_end)
+                        {
+                            Some(hit_bg)
+                        } else {
+                            None
+                        };
+
+                        if let Some(last) = spans.last_mut()
+                            && last.1 == fg
+                            && last.2 == bg
+                        {
+                            last.0.push(ch);
+                        } else {
+                            let mut s = String::with_capacity(16);
+                            s.push(ch);
+                            spans.push((s, fg, bg));
+                        }
                     }
-                }
 
-                let mut flex = h_flex().whitespace_nowrap().ml(px(-hscroll_px));
-                for (txt, fg, bg) in spans {
-                    flex = flex.child(
-                        div()
-                            .text_color(fg)
-                            .when_some(bg, |el, col| el.bg(col).rounded(px(2.)))
-                            .child(txt),
-                    );
-                }
-                flex.into_any_element()
-            };
+                    let mut flex = h_flex().whitespace_nowrap().ml(px(-hscroll_px));
+                    for (txt, fg, bg) in spans {
+                        flex = flex.child(
+                            div()
+                                .text_color(fg)
+                                .when_some(bg, |el, col| el.bg(col).rounded(px(2.)))
+                                .child(txt),
+                        );
+                    }
+                    flex.into_any_element()
+                };
 
             rows_col = rows_col.child(
                 div()
@@ -760,7 +782,7 @@ impl SerialWorkspace {
             SelectionPane::Tty => "term-pane-tty",
             SelectionPane::Hex => "term-pane-hex",
         };
-        let bounds_for_canvas = bounds_slot.clone();
+        let bounds_for_canvas = bounds_slot;
 
         // Optional sleek horizontal scrollbar when text overflows pane width
         let hbar = if max_hscroll > 1.0 {

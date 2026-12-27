@@ -35,7 +35,7 @@ use crate::protocol::LineEnding;
 use crate::serial::{
     ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT, discover_ports,
 };
-use crate::terminal::{TerminalMatch, TerminalScreen};
+use crate::terminal::{ByteOrigin, TerminalMatch, TerminalScreen};
 use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
 use crate::ui_widgets::DisplayRow;
 use gpui::{
@@ -151,7 +151,8 @@ pub struct SerialWorkspace {
     pub log_buffer: LogBuffer,
     pub paused: bool,
     pub paused_queue: VecDeque<LogEntry>,
-    pub paused_terminal_bytes: Vec<u8>,
+    pub paused_terminal_chunks: Vec<(ByteOrigin, Vec<u8>)>,
+    paused_terminal_total_bytes: usize,
     pub filter_query: String,
     pub display_rows: Vec<DisplayRow>,
     pub display_dirty: bool,
@@ -160,7 +161,6 @@ pub struct SerialWorkspace {
 
     // Interactive Terminal Mode screen buffer
     pub terminal_screen: TerminalScreen,
-    pub terminal_scroll: UniformListScrollHandle,
     pub terminal_capture: Entity<TerminalInputCapture>,
     pub columns_resize_state: Entity<ResizableState>,
     pub tty_hex_resize_state: Entity<ResizableState>,
@@ -543,14 +543,14 @@ impl SerialWorkspace {
             log_buffer: LogBuffer::default(),
             paused: false,
             paused_queue: VecDeque::new(),
-            paused_terminal_bytes: Vec::new(),
+            paused_terminal_chunks: Vec::new(),
+            paused_terminal_total_bytes: 0,
             filter_query: String::new(),
             display_rows: Vec::new(),
             display_dirty: false,
             selected_entry_id: None,
             log_scroll: UniformListScrollHandle::new(),
             terminal_screen: TerminalScreen::default(),
-            terminal_scroll: UniformListScrollHandle::new(),
             terminal_capture,
             columns_resize_state,
             tty_hex_resize_state,

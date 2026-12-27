@@ -27,9 +27,22 @@ pub struct TerminalMatch {
 #[derive(Debug, Clone, Default)]
 struct TerminalLine {
     text: String,
+    visual_cols: usize,
     char_origins: Vec<ByteOrigin>,
+    uniform_tty_origin: Option<ByteOrigin>,
     raw_bytes: Vec<u8>,
     raw_origins: Vec<ByteOrigin>,
+    uniform_hex_origin: Option<ByteOrigin>,
+}
+
+fn compute_uniform_origin(origins: &[ByteOrigin]) -> Option<ByteOrigin> {
+    let first = *origins.first()?;
+    origins.iter().all(|&o| o == first).then_some(first)
+}
+
+#[inline]
+fn hex_visual_cols(byte_len: usize) -> usize {
+    if byte_len == 0 { 0 } else { byte_len * 3 - 1 }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +55,7 @@ enum AnsiState {
 /// Interactive line-oriented terminal emulator handling `\r`, `\n`, `\x08`, `\t`,
 /// ANSI CSI SGR color stripping, `\x1b[2J` screen clear, `\x1b[K` erase-to-EOL,
 /// exact 1-to-1 per-line raw wire bytes for synchronized TTY + HEX display,
-/// and per-character / per-byte RX/TX origin tracking.
+/// per-character / per-byte RX/TX origin tracking, and O(1) cached width metrics.
 #[derive(Debug)]
 pub struct TerminalScreen {
     lines: VecDeque<TerminalLine>,
@@ -50,6 +63,8 @@ pub struct TerminalScreen {
     active_char_origins: Vec<ByteOrigin>,
     active_raw_bytes: Vec<u8>,
     active_raw_origins: Vec<ByteOrigin>,
+    cached_max_tty_cols: usize,
+    cached_max_hex_cols: usize,
     cursor_col: usize,
     max_lines: usize,
     ansi_state: AnsiState,
@@ -72,6 +87,8 @@ impl TerminalScreen {
             active_char_origins: Vec::with_capacity(128),
             active_raw_bytes: Vec::with_capacity(256),
             active_raw_origins: Vec::with_capacity(256),
+            cached_max_tty_cols: 0,
+            cached_max_hex_cols: 0,
             cursor_col: 0,
             max_lines: max_lines.max(100),
             ansi_state: AnsiState::Ground,
@@ -87,6 +104,8 @@ impl TerminalScreen {
         self.active_char_origins.clear();
         self.active_raw_bytes.clear();
         self.active_raw_origins.clear();
+        self.cached_max_tty_cols = 0;
+        self.cached_max_hex_cols = 0;
         self.cursor_col = 0;
         self.ansi_state = AnsiState::Ground;
         self.csi_params.clear();
@@ -241,18 +260,51 @@ impl TerminalScreen {
 
     fn commit_active_line(&mut self) {
         let text: String = self.active_line.iter().collect();
+        let visual_cols = str_visual_cols(&text);
         let char_origins = std::mem::take(&mut self.active_char_origins);
+        let uniform_tty_origin = compute_uniform_origin(&char_origins);
         let raw_bytes = std::mem::take(&mut self.active_raw_bytes);
         let raw_origins = std::mem::take(&mut self.active_raw_origins);
+        let uniform_hex_origin = compute_uniform_origin(&raw_origins);
+        let hex_cols = hex_visual_cols(raw_bytes.len());
+
+        self.cached_max_tty_cols = self.cached_max_tty_cols.max(visual_cols);
+        self.cached_max_hex_cols = self.cached_max_hex_cols.max(hex_cols);
+
         self.lines.push_back(TerminalLine {
             text,
+            visual_cols,
             char_origins,
+            uniform_tty_origin,
             raw_bytes,
             raw_origins,
+            uniform_hex_origin,
         });
+
+        let mut recompute_tty = false;
+        let mut recompute_hex = false;
         while self.lines.len() > self.max_lines {
-            self.lines.pop_front();
+            if let Some(evicted) = self.lines.pop_front() {
+                if evicted.visual_cols >= self.cached_max_tty_cols {
+                    recompute_tty = true;
+                }
+                if hex_visual_cols(evicted.raw_bytes.len()) >= self.cached_max_hex_cols {
+                    recompute_hex = true;
+                }
+            }
         }
+        if recompute_tty {
+            self.cached_max_tty_cols = self.lines.iter().map(|l| l.visual_cols).max().unwrap_or(0);
+        }
+        if recompute_hex {
+            self.cached_max_hex_cols = self
+                .lines
+                .iter()
+                .map(|l| hex_visual_cols(l.raw_bytes.len()))
+                .max()
+                .unwrap_or(0);
+        }
+
         self.active_line.clear();
         self.cursor_col = 0;
     }
@@ -267,6 +319,8 @@ impl TerminalScreen {
                     self.active_char_origins.clear();
                     self.active_raw_bytes.clear();
                     self.active_raw_origins.clear();
+                    self.cached_max_tty_cols = 0;
+                    self.cached_max_hex_cols = 0;
                     self.cursor_col = 0;
                 }
             }
@@ -426,30 +480,53 @@ impl TerminalScreen {
         hits
     }
 
-    /// Returns the maximum visual column width across all buffered lines for horizontal scrolling.
-    pub fn max_visual_cols(&self, hex_pane: bool) -> usize {
-        let mut max_cols = 0usize;
-        if hex_pane {
-            for line in &self.lines {
-                let len = line.raw_bytes.len();
-                let cols = if len == 0 { 0 } else { len * 3 - 1 };
-                max_cols = max_cols.max(cols);
-            }
-            let active_len = self.active_raw_bytes.len();
-            let active_cols = if active_len == 0 {
-                0
+    /// Returns `Some(origin)` in O(1) if every character/byte on line `index` shares a single
+    /// [`ByteOrigin`] (enabling zero-allocation single-span rendering on the hot path).
+    pub fn uniform_origin_at(
+        &self,
+        index: usize,
+        show_cursor: bool,
+        hex_pane: bool,
+    ) -> Option<ByteOrigin> {
+        if let Some(line) = self.lines.get(index) {
+            return if hex_pane {
+                line.uniform_hex_origin
             } else {
-                active_len * 3 - 1
+                line.uniform_tty_origin
             };
-            max_cols = max_cols.max(active_cols);
-        } else {
-            for line in &self.lines {
-                max_cols = max_cols.max(str_visual_cols(&line.text));
-            }
-            let active_text: String = self.active_line.iter().collect();
-            max_cols = max_cols.max(str_visual_cols(&active_text) + 1);
         }
-        max_cols
+        if hex_pane {
+            compute_uniform_origin(&self.active_raw_origins)
+        } else if show_cursor {
+            // Cursor block uses Rx origin; only uniform if active line is empty or all Rx
+            if self
+                .active_char_origins
+                .iter()
+                .all(|&o| o == ByteOrigin::Rx)
+            {
+                Some(ByteOrigin::Rx)
+            } else {
+                None
+            }
+        } else {
+            compute_uniform_origin(&self.active_char_origins)
+        }
+    }
+
+    /// Returns the maximum visual column width across all buffered lines in O(1) time.
+    pub fn max_visual_cols(&self, hex_pane: bool) -> usize {
+        if hex_pane {
+            self.cached_max_hex_cols
+                .max(hex_visual_cols(self.active_raw_bytes.len()))
+        } else {
+            let active_cols = self
+                .active_line
+                .iter()
+                .map(|&ch| char_visual_width(ch))
+                .sum::<usize>()
+                + 1;
+            self.cached_max_tty_cols.max(active_cols)
+        }
     }
 
     /// Extracts selected text across `[start_row..=end_row]` using character indices in either
@@ -758,5 +835,28 @@ mod tests {
 
         let hex_hits = term.find_matches("0d 0a", false, true);
         assert_eq!(hex_hits.len(), 2);
+
+        // Verify O(1) uniform_origin_at fast path & O(1) max_visual_cols eviction recomputation
+        assert_eq!(term.uniform_origin_at(0, false, false), None); // mixed RX + TX on row 0
+        assert_eq!(
+            term.uniform_origin_at(1, false, false),
+            Some(ByteOrigin::Rx)
+        );
+
+        let mut capped = TerminalScreen::new(100);
+        capped.feed_bytes_with_origin(&b"X".repeat(120), CharEncoding::Utf8, ByteOrigin::Tx);
+        capped.feed_bytes_with_origin(b"\n", CharEncoding::Utf8, ByteOrigin::Tx);
+        assert_eq!(
+            capped.uniform_origin_at(0, false, false),
+            Some(ByteOrigin::Tx)
+        );
+        assert!(capped.max_visual_cols(false) >= 120);
+        for _ in 0..105 {
+            capped.feed_bytes_with_origin(b"short\n", CharEncoding::Utf8, ByteOrigin::Rx);
+        }
+        assert!(
+            capped.max_visual_cols(false) < 20,
+            "Cached max width must recompute downward when longest line is evicted"
+        );
     }
 }

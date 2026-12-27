@@ -245,7 +245,6 @@ impl SerialWorkspace {
                                         .icon(IconName::GalleryVerticalEnd)
                                         .disabled(history_snapshot.is_empty())
                                         .dropdown_menu_with_anchor(Corner::BottomRight, {
-                                            let ws = ws.clone();
                                             move |mut menu, _, _| {
                                                 menu = menu
                                                     .scrollable(true)

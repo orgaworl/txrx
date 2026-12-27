@@ -40,11 +40,6 @@ impl SerialWorkspace {
         if self.config.auto_scroll {
             self.term_stick_to_bottom = true;
             self.term_vscroll_px = self.terminal_max_vscroll();
-            let count = self.terminal_screen.total_lines(true);
-            if count > 0 {
-                self.terminal_scroll
-                    .scroll_to_item(count - 1, ScrollStrategy::Bottom);
-            }
         }
     }
 

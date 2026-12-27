@@ -394,9 +394,7 @@ impl SerialWorkspace {
             }
             IoEvent::Rx { bytes, timestamp } => {
                 if self.paused {
-                    if self.paused_terminal_bytes.len() < 1024 * 1024 {
-                        self.paused_terminal_bytes.extend_from_slice(&bytes);
-                    }
+                    self.buffer_paused_terminal_chunk(ByteOrigin::Rx, &bytes);
                 } else {
                     self.terminal_screen.feed_bytes_with_origin(
                         &bytes,
@@ -421,15 +419,19 @@ impl SerialWorkspace {
                 timestamp,
                 note,
             } => {
-                if self.config.terminal_local_echo && !bytes.is_empty() && !self.paused {
-                    self.terminal_screen.feed_bytes_with_origin(
-                        &bytes,
-                        self.config.encoding,
-                        ByteOrigin::Tx,
-                    );
-                    self.scroll_terminal_to_bottom();
-                    if self.show_search_bar && !self.search_query.is_empty() {
-                        self.recompute_search_matches();
+                if self.config.terminal_local_echo && !bytes.is_empty() {
+                    if self.paused {
+                        self.buffer_paused_terminal_chunk(ByteOrigin::Tx, &bytes);
+                    } else {
+                        self.terminal_screen.feed_bytes_with_origin(
+                            &bytes,
+                            self.config.encoding,
+                            ByteOrigin::Tx,
+                        );
+                        self.scroll_terminal_to_bottom();
+                        if self.show_search_bar && !self.search_query.is_empty() {
+                            self.recompute_search_matches();
+                        }
                     }
                 }
                 self.flush_pending_rx_now();
@@ -633,13 +635,37 @@ impl SerialWorkspace {
         self.paused_queue.push_back(entry);
     }
 
+    fn buffer_paused_terminal_chunk(&mut self, origin: ByteOrigin, bytes: &[u8]) {
+        const MAX_PAUSED_TERMINAL_BYTES: usize = 1024 * 1024;
+        let remaining = MAX_PAUSED_TERMINAL_BYTES.saturating_sub(self.paused_terminal_total_bytes);
+        if remaining == 0 || bytes.is_empty() {
+            return;
+        }
+        let take = bytes.len().min(remaining);
+        self.paused_terminal_total_bytes += take;
+        if let Some((last_origin, last_buf)) = self.paused_terminal_chunks.last_mut()
+            && *last_origin == origin
+        {
+            last_buf.extend_from_slice(&bytes[..take]);
+        } else {
+            self.paused_terminal_chunks
+                .push((origin, bytes[..take].to_vec()));
+        }
+    }
+
     pub fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.paused = !self.paused;
         if !self.paused {
-            if !self.paused_terminal_bytes.is_empty() {
-                let pending = std::mem::take(&mut self.paused_terminal_bytes);
-                self.terminal_screen
-                    .feed_bytes(&pending, self.config.encoding);
+            if !self.paused_terminal_chunks.is_empty() {
+                let pending = std::mem::take(&mut self.paused_terminal_chunks);
+                self.paused_terminal_total_bytes = 0;
+                for (origin, chunk) in pending {
+                    self.terminal_screen.feed_bytes_with_origin(
+                        &chunk,
+                        self.config.encoding,
+                        origin,
+                    );
+                }
                 self.scroll_terminal_to_bottom();
             }
             if !self.paused_queue.is_empty() {
@@ -653,46 +679,61 @@ impl SerialWorkspace {
                     );
                 }
                 self.display_dirty = true;
-                self.rebuild_display_rows_if_needed();
-                if self.config.auto_scroll && !self.display_rows.is_empty() {
-                    self.log_scroll
-                        .scroll_to_item(self.display_rows.len() - 1, ScrollStrategy::Bottom);
+                if self.config.work_mode == WorkMode::Direct {
+                    self.rebuild_display_rows_if_needed();
+                    if self.config.auto_scroll && !self.display_rows.is_empty() {
+                        self.log_scroll
+                            .scroll_to_item(self.display_rows.len() - 1, ScrollStrategy::Bottom);
+                    }
                 }
+            }
+            if self.show_search_bar && !self.search_query.is_empty() {
+                self.recompute_search_matches();
             }
         }
         cx.notify();
     }
 
     pub(super) fn after_buffer_push(&mut self, len_before: usize) {
+        // Defer framed display_rows work while the user is in Terminal Mode so high-throughput
+        // UART bursts never spend O(N) CPU formatting hidden framed log rows.
+        if self.config.work_mode == WorkMode::Terminal {
+            self.display_dirty = true;
+            return;
+        }
+
         let evicted = self.log_buffer.len() <= len_before;
         if evicted || self.display_dirty {
             self.display_dirty = true;
             self.rebuild_display_rows_if_needed();
-        } else if let Some(last) = self.log_buffer.entries().back()
-            && self.entry_matches_filter(last)
-        {
-            let rows = build_display_rows_encoded(
-                last,
-                self.config.display_mode,
-                self.config.encoding,
-                self.config.show_control_tokens,
-                self.config.word_wrap,
-                WRAP_COLUMN_WIDTH,
-            );
-            self.display_rows.extend(rows);
+        } else if let Some(last) = self.log_buffer.entries().back() {
+            let q_lower = self.filter_query.to_lowercase();
+            if self.entry_matches_filter_lower(last, &q_lower) {
+                let rows = build_display_rows_encoded(
+                    last,
+                    self.config.display_mode,
+                    self.config.encoding,
+                    self.config.show_control_tokens,
+                    self.config.word_wrap,
+                    WRAP_COLUMN_WIDTH,
+                );
+                self.display_rows.extend(rows);
+            }
         }
 
+        if self.show_search_bar && !self.search_query.is_empty() {
+            self.recompute_search_matches();
+        }
         if self.config.auto_scroll && !self.display_rows.is_empty() {
             self.log_scroll
                 .scroll_to_item(self.display_rows.len() - 1, ScrollStrategy::Bottom);
         }
     }
 
-    pub(super) fn entry_matches_filter(&self, entry: &LogEntry) -> bool {
-        if self.filter_query.is_empty() {
+    fn entry_matches_filter_lower(&self, entry: &LogEntry, q_lower: &str) -> bool {
+        if q_lower.is_empty() {
             return true;
         }
-        let q = self.filter_query.to_lowercase();
         let body = entry
             .render_body_encoded(
                 self.config.display_mode,
@@ -700,10 +741,12 @@ impl SerialWorkspace {
                 self.config.show_control_tokens,
             )
             .to_lowercase();
-        if body.contains(&q) {
+        if body.contains(q_lower) {
             return true;
         }
-        format_hex_upper(&entry.bytes).to_lowercase().contains(&q)
+        format_hex_upper(&entry.bytes)
+            .to_lowercase()
+            .contains(q_lower)
     }
 
     pub fn rebuild_display_rows_if_needed(&mut self) {
@@ -711,8 +754,9 @@ impl SerialWorkspace {
             return;
         }
         self.display_rows.clear();
+        let q_lower = self.filter_query.to_lowercase();
         for entry in self.log_buffer.entries() {
-            if self.entry_matches_filter(entry) {
+            if self.entry_matches_filter_lower(entry, &q_lower) {
                 let rows = build_display_rows_encoded(
                     entry,
                     self.config.display_mode,
@@ -732,7 +776,8 @@ impl SerialWorkspace {
         self.log_buffer.clear_entries();
         self.terminal_screen.clear();
         self.paused_queue.clear();
-        self.paused_terminal_bytes.clear();
+        self.paused_terminal_chunks.clear();
+        self.paused_terminal_total_bytes = 0;
         self.display_rows.clear();
         self.display_dirty = false;
         self.selected_entry_id = None;

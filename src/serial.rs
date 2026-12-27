@@ -424,7 +424,7 @@ impl SerialSession {
         let handle = thread::Builder::new()
             .name("gpui-serial-io".to_string())
             .spawn(move || {
-                run_worker(config, cmd_rx, event_tx, shutdown_flag);
+                run_worker(&config, &cmd_rx, &event_tx, &shutdown_flag);
             })
             .expect("failed to spawn serial I/O worker thread");
 
@@ -459,7 +459,7 @@ impl SerialSession {
                     dtr,
                     rts,
                 });
-                io_loop(port_name, endpoint, cmd_rx, event_tx, shutdown_flag);
+                io_loop(port_name, endpoint, &cmd_rx, &event_tx, &shutdown_flag);
             })
             .expect("failed to spawn mock serial I/O thread");
 
@@ -544,13 +544,13 @@ fn open_endpoint(config: &SerialConfig) -> Result<Box<dyn SerialEndpoint>, Strin
 }
 
 fn run_worker(
-    config: SerialConfig,
-    cmd_rx: Receiver<IoCommand>,
-    event_tx: async_channel::Sender<IoEvent>,
-    shutdown: Arc<AtomicBool>,
+    config: &SerialConfig,
+    cmd_rx: &Receiver<IoCommand>,
+    event_tx: &async_channel::Sender<IoEvent>,
+    shutdown: &Arc<AtomicBool>,
 ) {
     let port_name = config.port_name.clone();
-    let mut endpoint = match open_endpoint(&config) {
+    let mut endpoint = match open_endpoint(config) {
         Ok(ep) => ep,
         Err(error) => {
             let _ = event_tx.send_blocking(IoEvent::OpenFailed { port_name, error });
@@ -572,9 +572,9 @@ fn run_worker(
 fn io_loop(
     port_name: String,
     mut endpoint: Box<dyn SerialEndpoint>,
-    cmd_rx: Receiver<IoCommand>,
-    event_tx: async_channel::Sender<IoEvent>,
-    shutdown: Arc<AtomicBool>,
+    cmd_rx: &Receiver<IoCommand>,
+    event_tx: &async_channel::Sender<IoEvent>,
+    shutdown: &Arc<AtomicBool>,
 ) {
     let mut read_buf = [0u8; 4096];
     let mut last_modem = endpoint.read_modem_lines();
