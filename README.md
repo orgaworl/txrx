@@ -6,12 +6,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational)](#installation)
 [![Rust](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](Cargo.toml)
+[![UI: gpui-component](https://img.shields.io/badge/UI-gpui--component-18181B.svg)](https://github.com/longbridge/gpui-component)
 
 `gpui-serial` is a compact, daylight-first, GPU-accelerated serial port debugging assistant.
 
 </div>
 
-It combines an interactive **VT100/ANSI TTY Terminal Mode** and a framed **Direct Send Packet Mode** into a single sidebar-free desktop window for **macOS**, **Linux**, and **Windows**—built in Rust with Zed's [GPUI](https://gpui.rs) engine.
+It combines an interactive **VT100/ANSI TTY Terminal Mode** and a framed **Direct Send Packet Mode** into a single sidebar-free desktop window for **macOS**, **Linux**, and **Windows**—built in Rust with Zed's [GPUI](https://gpui.rs) engine and Longbridge's [`gpui-component`](https://github.com/longbridge/gpui-component) UI kit.
 
 <p align="center">
   <img src="assets/preview.svg" alt="gpui-serial compact daylight UI preview" width="920">
@@ -19,7 +20,7 @@ It combines an interactive **VT100/ANSI TTY Terminal Mode** and a framed **Direc
 
 ## Highlights
 
-* **Compact & Daylight-First** — Zero permanent sidebars and only `117 px` of total chrome height. Defaults to a crisp monochrome daylight palette with instant **Light / Dark** and **Chinese / English (`中文` / `EN`)** runtime switching.
+* **Compact & Daylight-First (`gpui-component`)** — Built on `gpui-component` (`Input`, `TabBar`, `Popover`, `DropdownMenu`, `ButtonGroup`, `Switch`, `Progress`, and Lucide SVG icons) with zero permanent sidebars and only `118 px` of total chrome height. Defaults to a crisp daylight theme with instant **Light / Dark** and **Chinese / English (`中文` / `EN`)** runtime switching.
 * **Dual Operating Modes** — Switch seamlessly between **Direct Send Mode** (packet framing, checksum/CRC appending, periodic timer) and **Terminal Mode** (live keystroke-by-keystroke UART transmission, `\r` overwrite, ANSI CSI handling, `Ctrl-C`/`Tab`/arrow keys).
 * **Multi-Encoding Engine** — First-class RX decoding and TX encoding across 10 character sets: `UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, and `UTF-16BE`.
 * **Blazingly Fast & Memory-Safe** — Rendered at 120 FPS on Metal, DirectX, and Vulkan/Wayland/X11 with a virtualized list (`10,000` frames / `16 MiB` ring-buffer cap) and a deadlock-free background I/O worker.
@@ -129,7 +130,7 @@ All connection and global controls live in a single `34 px` top bar:
 2. **Baud Combo-Box** — Pick from 16 standard rates (`1200` .. `2000000`, including `74880` for ESP ROM logs) or enter any custom integer baud rate (`50` – `20,000,000` bps).
 3. **`8N1 ▾` Popover** — Click to configure Data Bits (`5`/`6`/`7`/`8`), Parity (`None`/`Odd`/`Even`), Stop Bits (`1`/`2`), Flow Control (`None`/`XON/XOFF`/`RTS/CTS`), **Auto-Reconnect**, and `50 ms` UART **BREAK** without cluttering the main window.
 4. **Footer Signal Strip** — Toggle `DTR` and `RTS` output pins directly in the `21 px` status footer and monitor live `CTS` and `DSR` line states alongside byte/rate counters.
-5. **Theme & Language** — Click **`Dark` / `Light` (`夜间` / `白天`)** to switch monochrome themes and **`中` / `EN`** to switch UI languages instantaneously.
+5. **Theme & Language** — Click the **Moon / Sun** icon button to switch Light and Dark themes across `gpui-component` and **`EN` / `中`** to switch UI languages instantaneously.
 
 ### Direct Send Mode vs Terminal Mode
 
@@ -163,7 +164,7 @@ The selected encoding applies symmetrically to **incoming RX text decoding**, **
 
 ### Periodic Auto-Send, Checksums, and Quick Macros
 
-* **Periodic Timer (`Loop` / `定时`)** — Enter an interval (`10` – `3,600,000 ms`) in the bottom bar and click **`Loop`** to transmit the composer payload repeatedly.
+* **Periodic Timer (`Loop` / `定时`)** — Enter an interval (`10` – `3,600,000 ms`) in the bottom bar and toggle the **`Loop`** switch to transmit the composer payload repeatedly.
 * **Checksums & CRCs (`No CRC ▾`)** — Auto-append `SUM-8`, `XOR-8 (BCC)`, `LRC-8`, `CRC-8`, `CRC-16/MODBUS (LE)`, `CRC-16/CCITT (BE)`, or `CRC-32 (LE)`. In `HEX` mode, ASCII line endings are automatically disabled so binary frames stay exact.
 * **Collapsible Macro Strip (`Macros` / `快捷`)** — Toggles a single `28 px` horizontal bar of clickable quick-command chips with inline editing and JSON persistence.
 

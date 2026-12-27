@@ -56,13 +56,13 @@
   <rect x="782" y="35" width="70" height="24" rx="3" fill="#FFFFFF" stroke="#D8DCE3"/>
   <text x="817" y="51" text-anchor="middle" fill="#18181B" font-size="11.5" class="mono">UTF-8 ▾</text>
 
-  <!-- Theme toggle -->
-  <rect x="857" y="35" width="50" height="24" rx="3" fill="#FFFFFF" stroke="#D8DCE3"/>
-  <text x="882" y="51" text-anchor="middle" fill="#18181B" font-size="11.5" class="sans">Dark</text>
+  <!-- Theme toggle (Moon SVG icon button) -->
+  <rect x="878" y="35" width="26" height="24" rx="4" fill="transparent"/>
+  <path d="M894 49.5A5.5 5.5 0 0 1 888.5 41a5.5 5.5 0 1 0 5.5 8.5z" fill="none" stroke="#52525B" stroke-width="1.4"/>
 
   <!-- Language toggle -->
-  <rect x="912" y="35" width="38" height="24" rx="3" fill="#FFFFFF" stroke="#D8DCE3"/>
-  <text x="931" y="51" text-anchor="middle" fill="#18181B" font-size="11.5" class="sans">中</text>
+  <rect x="909" y="35" width="40" height="24" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
+  <text x="929" y="51" text-anchor="middle" fill="#18181B" font-size="11" font-weight="500" class="sans">EN</text>
 
   <!-- ================= ROW 2: SLIM 28px SUB-TOOLBAR (y=65..93) ================= -->
   <rect x="2" y="65" width="956" height="28" fill="#F7F8FA"/>
@@ -165,12 +165,14 @@
   <rect x="584" y="488" width="106" height="24" rx="3" fill="#18181B"/>
   <text x="637" y="504" text-anchor="middle" fill="#FFFFFF" font-size="11" class="sans">CRC16-MODBUS ▾</text>
 
-  <rect x="695" y="488" width="44" height="24" rx="3" fill="#FFFFFF" stroke="#D8DCE3"/>
-  <text x="717" y="504" text-anchor="middle" fill="#18181B" font-size="11" class="sans">Loop</text>
+  <!-- Periodic Switch + Interval -->
+  <rect x="694" y="492" width="28" height="16" rx="8" fill="#18181B"/>
+  <circle cx="714" cy="500" r="6" fill="#FFFFFF"/>
+  <text x="726" y="504" fill="#18181B" font-size="11" class="sans">Loop</text>
 
-  <rect x="743" y="488" width="48" height="24" rx="3" fill="#FFFFFF" stroke="#D8DCE3"/>
-  <text x="750" y="504" fill="#18181B" font-size="11.5" class="mono">1000</text>
-  <text x="795" y="504" fill="#8A92A0" font-size="10.5" class="sans">ms</text>
+  <rect x="756" y="488" width="44" height="24" rx="4" fill="#FFFFFF" stroke="#DCE0E8"/>
+  <text x="762" y="504" fill="#18181B" font-size="11.5" class="mono">1000</text>
+  <text x="803" y="504" fill="#8A92A0" font-size="10.5" class="sans">ms</text>
 
   <rect x="815" y="488" width="46" height="24" rx="3" fill="#FFFFFF" stroke="#D8DCE3"/>
   <text x="838" y="504" text-anchor="middle" fill="#18181B" font-size="11" class="sans">Hist ▾</text>

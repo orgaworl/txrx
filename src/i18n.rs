@@ -187,6 +187,9 @@ impl I18n {
     pub fn timer_loop(self) -> &'static str {
         self.pick("定时", "Loop")
     }
+    pub fn escapes(self) -> &'static str {
+        self.pick("转义 (\\r \\n \\xHH)", "Escapes (\\r \\n \\xHH)")
+    }
     pub fn history(self) -> &'static str {
         self.pick("历史", "Hist")
     }

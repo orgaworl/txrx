@@ -47,6 +47,21 @@ impl CharEncoding {
             Self::Utf16Be => "UTF-16BE",
         }
     }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::Utf8 => "Unicode (Default)",
+            Self::Gbk => "Simplified Chinese",
+            Self::Gb18030 => "Chinese National Std",
+            Self::Big5 => "Traditional Chinese",
+            Self::ShiftJis => "Japanese",
+            Self::EucKr => "Korean",
+            Self::Latin1 => "ISO-8859-1 Western",
+            Self::AsciiStrict => "7-bit Strict",
+            Self::Utf16Le => "16-bit Little-Endian",
+            Self::Utf16Be => "16-bit Big-Endian",
+        }
+    }
 }
 
 /// Display format for the receive/transmit terminal view.
