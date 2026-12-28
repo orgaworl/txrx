@@ -9,7 +9,7 @@ use crate::i18n::UiLang;
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
     ClipboardItem, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::*, px, rgb, rgba,
+    StatefulInteractiveElement, Styled, div, prelude::*, px, rems, rgb, rgba,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::switch::Switch;
@@ -55,9 +55,8 @@ impl SerialWorkspace {
         let theme_mode = self.config.theme;
         let palette = self.config.palette;
         let lang = self.config.lang;
+        let ui_scale_pct = self.config.ui_scale_percent;
         let font_sz = self.config.terminal_font_size;
-        let local_echo = self.config.terminal_local_echo;
-        let colorize_rx_tx = self.config.colorize_rx_tx;
         let recording = self.recording_shortcut;
         let kb = self.config.keybindings.clone();
         let is_enter_send = normalize_binding_spec(&kb.tx_send) == "enter"
@@ -248,7 +247,7 @@ impl SerialWorkspace {
                                 })),
                         ),
                 )
-                // 5. Terminal Font Size (10..18 px, also Ctrl/Cmd +/-/0)
+                // 4. Global UI Scale (80%..150%, step 5%; click percentage to reset to 100%)
                 .child(
                     h_flex()
                         .justify_between()
@@ -256,6 +255,60 @@ impl SerialWorkspace {
                         .pt_2()
                         .border_t_1()
                         .border_color(p.border)
+                        .child(
+                            div()
+                                .text_color(p.text_primary)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(t.ui_scale_label()),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    Button::new("btn-scale-dec")
+                                        .debug_selector(|| "btn-scale-dec".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .outline()
+                                        .label("-")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            let next =
+                                                this.config.ui_scale_percent.saturating_sub(5);
+                                            this.set_ui_scale_percent(next, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("btn-scale-reset")
+                                        .debug_selector(|| "btn-scale-reset".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .ghost()
+                                        .label(format!("{ui_scale_pct}%"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.set_ui_scale_percent(100, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("btn-scale-inc")
+                                        .debug_selector(|| "btn-scale-inc".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .outline()
+                                        .label("+")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            let next =
+                                                this.config.ui_scale_percent.saturating_add(5);
+                                            this.set_ui_scale_percent(next, window, cx);
+                                        })),
+                                ),
+                        ),
+                )
+                // 5. Terminal Font Size (10..18 px, also Ctrl/Cmd +/-/0)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
                         .child(
                             div()
                                 .text_color(p.text_primary)
@@ -281,7 +334,7 @@ impl SerialWorkspace {
                                 )
                                 .child(
                                     div()
-                                        .w(px(42.))
+                                        .w(rems(2.75))
                                         .text_center()
                                         .font_family(platform_mono_font())
                                         .text_color(p.text_primary)
@@ -300,80 +353,6 @@ impl SerialWorkspace {
                                             this.set_terminal_font_size(next, cx);
                                         })),
                                 ),
-                        ),
-                )
-                // 4. Terminal Local Echo Switch
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(t.local_echo()),
-                        )
-                        .child(
-                            Switch::new("sw-set-echo")
-                                .small()
-                                .checked(local_echo)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.config.terminal_local_echo = *checked;
-                                    this.persist_config();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                // 5. Colorize RX vs TX Switch
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_color(p.text_primary)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(t.colorize_rx_tx()),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .font_family(platform_mono_font())
-                                        .text_size(px(10.))
-                                        .child(
-                                            div()
-                                                .px_1()
-                                                .rounded(px(3.))
-                                                .bg(p.rx.opacity(0.14))
-                                                .text_color(p.rx)
-                                                .child("RX"),
-                                        )
-                                        .child(
-                                            div()
-                                                .px_1()
-                                                .rounded(px(3.))
-                                                .bg(p.tx.opacity(0.14))
-                                                .text_color(p.tx)
-                                                .child("TX"),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            Switch::new("sw-set-colorize")
-                                .small()
-                                .checked(colorize_rx_tx)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.config.colorize_rx_tx = *checked;
-                                    this.persist_config();
-                                    cx.notify();
-                                })),
                         ),
                 )
                 .into_any_element()
@@ -776,8 +755,8 @@ impl SerialWorkspace {
                 v_flex()
                     .id("settings-overlay")
                     .debug_selector(|| "settings-overlay".to_string())
-                    .w(px(520.))
-                    .max_h(px(470.))
+                    .w(rems(32.5))
+                    .max_h(rems(29.5))
                     .rounded(px(8.))
                     .bg(p.bg_app)
                     .border_1()

@@ -8,7 +8,7 @@ use crate::theme::SerialPalette;
 use crate::updater::UpdateStatus;
 use gpui::{
     App, Context, Entity, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Render, Styled, Subscription, Window, div, prelude::*, px,
+    Render, Styled, Subscription, Window, div, prelude::*, px, rems,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
@@ -180,17 +180,18 @@ impl TabWorkbench {
 impl Render for TabWorkbench {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active_workspace();
-        let (palette, theme_mode, lang, font_size) = {
+        let (palette, theme_mode, lang, font_size, ui_scale_pct) = {
             let ws = active.read(cx);
             (
                 ws.config.palette,
                 ws.config.theme,
                 ws.config.lang,
                 ws.config.terminal_font_size,
+                ws.config.ui_scale_percent,
             )
         };
 
-        // Keep global appearance/language/font preferences synchronized across all open tabs.
+        // Keep global appearance/language/font/scale preferences synchronized across all open tabs.
         for (i, tab) in self.tabs.iter().enumerate() {
             if i != self.active_idx {
                 let needs_sync = {
@@ -199,6 +200,7 @@ impl Render for TabWorkbench {
                         || ws.config.theme != theme_mode
                         || ws.config.lang != lang
                         || ws.config.terminal_font_size != font_size
+                        || ws.config.ui_scale_percent != ui_scale_pct
                 };
                 if needs_sync {
                     tab.update(cx, |ws, _| {
@@ -206,6 +208,7 @@ impl Render for TabWorkbench {
                         ws.config.theme = theme_mode;
                         ws.config.lang = lang;
                         ws.config.terminal_font_size = font_size;
+                        ws.config.ui_scale_percent = ui_scale_pct;
                     });
                 }
             }
@@ -218,7 +221,7 @@ impl Render for TabWorkbench {
             .id("workbench-tab-bar")
             .debug_selector(|| "workbench-tab-bar".to_string())
             .w_full()
-            .h(px(28.))
+            .h(rems(1.75))
             .px_2()
             .gap_1()
             .items_center()
@@ -250,7 +253,7 @@ impl Render for TabWorkbench {
                 h_flex()
                     .id(("workbench-tab", idx))
                     .debug_selector(move || format!("tab-session-{idx}"))
-                    .h(px(22.))
+                    .h(rems(1.375))
                     .px_2()
                     .gap_1p5()
                     .items_center()

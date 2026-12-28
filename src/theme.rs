@@ -288,6 +288,19 @@ pub fn sync_component_theme_and_locale(
     }
 }
 
+/// Applies global UI scaling (`80%`–`150%`) to GPUI's root `rem` unit and `gpui-component` theme metrics.
+pub fn apply_ui_scale(scale_percent: u16, window: Option<&mut Window>, cx: &mut App) {
+    let scale = (scale_percent.clamp(80, 150) as f32) / 100.0;
+    let theme = Theme::global_mut(cx);
+    theme.font_size = px(16.0 * scale);
+    theme.mono_font_size = px(13.0 * scale);
+    theme.radius = px(5.0 * scale);
+    if let Some(window) = window {
+        window.set_rem_size(px(16.0 * scale));
+        window.refresh();
+    }
+}
+
 /// Semantic UART terminal colors derived from the active `gpui-component` theme.
 #[derive(Debug, Clone, Copy)]
 pub struct SerialPalette {

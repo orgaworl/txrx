@@ -8,13 +8,18 @@ use gpui::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
 
 impl SerialWorkspace {
     #[inline]
+    pub(super) fn ui_scale(&self) -> f32 {
+        (self.config.ui_scale_percent.clamp(80, 150) as f32) / 100.0
+    }
+
+    #[inline]
     pub(super) fn term_font_size_px(&self) -> f32 {
-        self.config.terminal_font_size.clamp(10, 18) as f32
+        (self.config.terminal_font_size.clamp(10, 18) as f32) * self.ui_scale()
     }
 
     #[inline]
     pub(super) fn term_row_height_px(&self) -> f32 {
-        self.term_font_size_px() + 8.0
+        self.term_font_size_px() + 8.0 * self.ui_scale()
     }
 
     pub(super) fn terminal_max_vscroll(&self) -> f32 {

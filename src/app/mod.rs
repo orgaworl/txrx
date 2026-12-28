@@ -39,7 +39,9 @@ use crate::serial::{
     ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT, discover_ports,
 };
 use crate::terminal::{ByteOrigin, TerminalMatch, TerminalScreen};
-use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
+use crate::theme::{
+    SerialPalette, apply_ui_scale, platform_mono_font, sync_component_theme_and_locale,
+};
 use crate::ui_widgets::DisplayRow;
 use crate::updater::UpdateStatus;
 use gpui::{
@@ -173,6 +175,7 @@ pub struct SerialWorkspace {
     pub term_hex_hscroll_px: f32,
     term_char_width_px: f32,
     term_measured_font_size: u8,
+    term_measured_scale_pct: u16,
     tty_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
     hex_pane_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub terminal_selection: Option<TerminalSelection>,
@@ -274,6 +277,7 @@ impl SerialWorkspace {
             Some(window),
             cx,
         );
+        apply_ui_scale(config.ui_scale_percent, Some(window), cx);
 
         let t = I18n::new(config.lang);
         let ports = discover_ports();
@@ -585,6 +589,7 @@ impl SerialWorkspace {
             term_hex_hscroll_px: 0.0,
             term_char_width_px: TERM_DEFAULT_CHAR_W,
             term_measured_font_size: 0,
+            term_measured_scale_pct: 0,
             tty_pane_bounds: Rc::new(Cell::new(Bounds::default())),
             hex_pane_bounds: Rc::new(Cell::new(Bounds::default())),
             terminal_selection: None,
@@ -644,8 +649,13 @@ impl SerialWorkspace {
 impl Render for SerialWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cur_font_size = self.config.terminal_font_size;
-        if self.term_measured_font_size != cur_font_size {
+        let cur_scale_pct = self.config.ui_scale_percent;
+        if self.term_measured_font_size != cur_font_size
+            || self.term_measured_scale_pct != cur_scale_pct
+        {
             self.term_measured_font_size = cur_font_size;
+            self.term_measured_scale_pct = cur_scale_pct;
+            let effective_font_px = self.term_font_size_px();
             let run = TextRun {
                 len: 10,
                 font: font(platform_mono_font()),
@@ -656,12 +666,12 @@ impl Render for SerialWorkspace {
             };
             let shaped = window.text_system().shape_line(
                 "MMMMMMMMMM".into(),
-                px(cur_font_size as f32),
+                px(effective_font_px),
                 &[run],
                 None,
             );
             let measured = f32::from(shaped.width) / 10.0;
-            if (4.0..=24.0).contains(&measured) {
+            if (4.0..=32.0).contains(&measured) {
                 self.term_char_width_px = measured;
             }
         }

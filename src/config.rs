@@ -438,6 +438,7 @@ pub struct WorkspaceConfig {
     pub theme: ThemeMode,
     pub palette: ThemePalette,
     pub terminal_font_size: u8,
+    pub ui_scale_percent: u16,
     pub auto_check_updates: bool,
     pub window_width: u32,
     pub window_height: u32,
@@ -473,6 +474,7 @@ impl Default for WorkspaceConfig {
             theme: ThemeMode::System,
             palette: ThemePalette::Default,
             terminal_font_size: 12,
+            ui_scale_percent: 100,
             auto_check_updates: true,
             window_width: 1120,
             window_height: 680,
@@ -601,6 +603,7 @@ impl WorkspaceConfig {
         self.file_chunk_delay_ms = self.file_chunk_delay_ms.min(5_000);
         self.auto_scroll = true;
         self.terminal_font_size = self.terminal_font_size.clamp(10, 18);
+        self.ui_scale_percent = self.ui_scale_percent.clamp(80, 150);
         self.window_width = self.window_width.clamp(820, 3840);
         self.window_height = self.window_height.clamp(480, 2160);
         self.keybindings.sanitize();

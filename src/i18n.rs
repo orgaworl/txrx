@@ -337,6 +337,9 @@ impl I18n {
     pub fn font_size_label(self) -> &'static str {
         self.pick("终端字号", "Terminal Font Size")
     }
+    pub fn ui_scale_label(self) -> &'static str {
+        self.pick("界面缩放", "UI Scale")
+    }
     pub fn copy_config_path(self) -> &'static str {
         self.pick("复制配置路径", "Copy Config Path")
     }

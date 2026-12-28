@@ -7,7 +7,7 @@ use crate::config::{
 };
 use crate::framing::FramingMode;
 use crate::protocol::{CharEncoding, DisplayMode};
-use crate::theme::SerialPalette;
+use crate::theme::{SerialPalette, platform_mono_font};
 use crate::ui_widgets::signal_pill;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -723,21 +723,6 @@ impl SerialWorkspace {
                                                 cx.notify();
                                             })),
                                     )
-                                    .child(
-                                        Button::new("tog-colorize-rx-tx")
-                                            .debug_selector(|| "tog-colorize-rx-tx".to_string())
-                                            .xsmall()
-                                            .compact()
-                                            .when(self.config.colorize_rx_tx, |b| b.custom(soft))
-                                            .when(!self.config.colorize_rx_tx, |b| b.outline())
-                                            .label(t.colorize_short())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.colorize_rx_tx =
-                                                    !this.config.colorize_rx_tx;
-                                                this.persist_config();
-                                                cx.notify();
-                                            })),
-                                    )
                                     .when(!is_terminal, |el| {
                                             el.child(
                                                 Button::new("tog-time")
@@ -774,6 +759,61 @@ impl SerialWorkspace {
                                                     })),
                                             )
                                         },
+                                    ),
+                            )
+                            // RX/TX Color Distinction row with live RX/TX swatch legend
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .pt_1()
+                                    .child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_color(p.text_secondary)
+                                                    .child(t.colorize_short()),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_1()
+                                                    .font_family(platform_mono_font())
+                                                    .text_size(px(10.))
+                                                    .child(
+                                                        div()
+                                                            .px_1()
+                                                            .rounded(px(3.))
+                                                            .bg(p.rx.opacity(0.14))
+                                                            .text_color(p.rx)
+                                                            .child("RX"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .px_1()
+                                                            .rounded(px(3.))
+                                                            .bg(p.tx.opacity(0.14))
+                                                            .text_color(p.tx)
+                                                            .child("TX"),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "tog-colorize-rx-tx".to_string())
+                                            .child(
+                                                Switch::new("tog-colorize-rx-tx")
+                                                    .small()
+                                                    .checked(self.config.colorize_rx_tx)
+                                                    .on_click(cx.listener(
+                                                        |this, checked: &bool, _, cx| {
+                                                            this.config.colorize_rx_tx = *checked;
+                                                            this.persist_config();
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                            ),
                                     ),
                             ),
                     ),

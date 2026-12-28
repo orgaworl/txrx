@@ -12,7 +12,7 @@ use crate::protocol::{
 };
 use crate::serial::{IoCommand, IoEvent, ModemLines, SerialSession, discover_ports};
 use crate::terminal::ByteOrigin;
-use crate::theme::{resolve_is_dark, sync_component_theme_and_locale};
+use crate::theme::{apply_ui_scale, resolve_is_dark, sync_component_theme_and_locale};
 use crate::ui_widgets::build_display_rows_encoded;
 use gpui::{
     AppContext, ClipboardItem, Context, Focusable, PathPromptOptions, ScrollStrategy, Window,
@@ -121,6 +121,21 @@ impl SerialWorkspace {
         let clamped = size.clamp(10, 18);
         if self.config.terminal_font_size != clamped {
             self.config.terminal_font_size = clamped;
+            self.persist_config();
+            cx.notify();
+        }
+    }
+
+    pub fn set_ui_scale_percent(
+        &mut self,
+        scale_percent: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = scale_percent.clamp(80, 150);
+        if self.config.ui_scale_percent != clamped {
+            self.config.ui_scale_percent = clamped;
+            apply_ui_scale(clamped, Some(window), cx);
             self.persist_config();
             cx.notify();
         }

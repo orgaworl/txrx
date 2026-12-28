@@ -354,6 +354,32 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.run_until_parked();
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.lang), UiLang::System);
 
+    let scale_inc = vcx.debug_bounds("btn-scale-inc").unwrap();
+    vcx.simulate_click(scale_inc.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.ui_scale_percent), 105);
+    vcx.update(|window, _| {
+        assert!((f32::from(window.rem_size()) - 16.8).abs() < 0.05);
+    });
+
+    let scale_reset = vcx.debug_bounds("btn-scale-reset").unwrap();
+    vcx.simulate_click(scale_reset.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.ui_scale_percent), 100);
+    vcx.update(|window, _| {
+        assert!((f32::from(window.rem_size()) - 16.0).abs() < 0.05);
+    });
+
+    let scale_dec = vcx.debug_bounds("btn-scale-dec").unwrap();
+    vcx.simulate_click(scale_dec.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.ui_scale_percent), 95);
+
+    let scale_reset2 = vcx.debug_bounds("btn-scale-reset").unwrap();
+    vcx.simulate_click(scale_reset2.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(ws.read_with(&vcx, |w, _| w.config.ui_scale_percent), 100);
+
     let font_inc = vcx.debug_bounds("btn-font-inc").unwrap();
     vcx.simulate_click(font_inc.center(), Modifiers::none());
     vcx.run_until_parked();
