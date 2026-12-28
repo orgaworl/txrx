@@ -137,6 +137,9 @@ fn main() {
                 cx.activate(true);
             });
 
+            #[cfg(target_os = "macos")]
+            set_macos_dock_icon();
+
             if let (Some(ms), Some(bench)) = (cli.smoke_test_ms, workbench_entity) {
                 let ws = bench.read(cx).active_workspace();
                 let _ = window.update(cx, |_, window, cx| {
@@ -169,4 +172,69 @@ fn main() {
                 .detach();
             }
         });
+}
+
+/// Sets the macOS Dock & `Cmd+Tab` application icon at runtime so bare binaries
+/// launched via `cargo run` or CLI display the `txrx` icon instead of the generic terminal icon.
+#[cfg(target_os = "macos")]
+fn set_macos_dock_icon() {
+    use std::ffi::{c_char, c_void};
+
+    const ICON_PNG: &[u8] = include_bytes!("../assets/icons/txrx-256.png");
+
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {}
+
+    #[link(name = "objc", kind = "dylib")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    type MsgSend0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type MsgSend1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+    type MsgSend1Void = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+    type MsgSend0Void = unsafe extern "C" fn(*mut c_void, *mut c_void);
+    type MsgSendBytes =
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *const u8, usize) -> *mut c_void;
+
+    unsafe {
+        let send0: MsgSend0 = std::mem::transmute(objc_msgSend as *const c_void);
+        let send1: MsgSend1 = std::mem::transmute(objc_msgSend as *const c_void);
+        let send1_void: MsgSend1Void = std::mem::transmute(objc_msgSend as *const c_void);
+        let send0_void: MsgSend0Void = std::mem::transmute(objc_msgSend as *const c_void);
+        let send_bytes: MsgSendBytes = std::mem::transmute(objc_msgSend as *const c_void);
+
+        let ns_data_cls = objc_getClass(c"NSData".as_ptr());
+        let ns_image_cls = objc_getClass(c"NSImage".as_ptr());
+        let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+        if ns_data_cls.is_null() || ns_image_cls.is_null() || ns_app_cls.is_null() {
+            return;
+        }
+
+        let sel_data = sel_registerName(c"dataWithBytes:length:".as_ptr());
+        let data = send_bytes(ns_data_cls, sel_data, ICON_PNG.as_ptr(), ICON_PNG.len());
+        if data.is_null() {
+            return;
+        }
+
+        let sel_alloc = sel_registerName(c"alloc".as_ptr());
+        let sel_init_data = sel_registerName(c"initWithData:".as_ptr());
+        let img_alloc = send0(ns_image_cls, sel_alloc);
+        let image = send1(img_alloc, sel_init_data, data);
+        if image.is_null() {
+            return;
+        }
+
+        let sel_shared_app = sel_registerName(c"sharedApplication".as_ptr());
+        let sel_set_icon = sel_registerName(c"setApplicationIconImage:".as_ptr());
+        let app = send0(ns_app_cls, sel_shared_app);
+        if !app.is_null() {
+            send1_void(app, sel_set_icon, image);
+        }
+
+        let sel_release = sel_registerName(c"release".as_ptr());
+        send0_void(image, sel_release);
+    }
 }
