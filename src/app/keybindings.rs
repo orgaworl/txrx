@@ -24,6 +24,9 @@ actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        NewTab,
+        CloseTab,
+        ToggleLiveLog,
         QuitApp,
     ]
 );
@@ -349,6 +352,10 @@ pub fn bind_workspace_keys_with(kb: &KeybindingsConfig, cx: &mut App) {
         KeyBinding::new("ctrl-+", ZoomIn, Some("SerialWorkspace")),
         KeyBinding::new("ctrl--", ZoomOut, Some("SerialWorkspace")),
         KeyBinding::new("ctrl-0", ZoomReset, Some("SerialWorkspace")),
+        KeyBinding::new("cmd-shift-t", NewTab, None),
+        KeyBinding::new("ctrl-shift-t", NewTab, None),
+        KeyBinding::new("cmd-w", CloseTab, None),
+        KeyBinding::new("ctrl-w", CloseTab, None),
         KeyBinding::new("cmd-q", QuitApp, None),
         KeyBinding::new("ctrl-q", QuitApp, None),
         // Interactive Terminal Mode keystrokes

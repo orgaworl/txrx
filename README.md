@@ -16,7 +16,7 @@ Cross-platform, GPU-accelerated serial port debugging workbench built with Rust 
 
 ## Installation
 
-Download prebuilt binaries from [GitHub Releases](https://github.com/orgaworl/txrx/releases), or install from source (`Rust 1.88+`):
+Download prebuilt binaries (macOS `.dmg` / CLI binary, Linux binary, Windows `.exe`) from [GitHub Releases](https://github.com/orgaworl/txrx/releases), or install from source (`Rust 1.88+`):
 
 ```sh
 # Install via Cargo
@@ -25,6 +25,14 @@ cargo install --git https://github.com/orgaworl/txrx.git
 # Or build from source
 git clone --depth 1 https://github.com/orgaworl/txrx.git
 cd txrx && cargo build --release
+```
+
+## CLI Usage
+
+```sh
+txrx                                                   # Launch with last saved workspace
+txrx /dev/cu.usbserial-10 -b 115200                    # Connect immediately to port & baud
+txrx loopback://virtual --hex --log session.log        # HEX view + live rotating disk log
 ```
 
 ### Build Dependencies
@@ -54,4 +62,4 @@ sudo usermod -aG uucp "$USER"     # Arch Linux
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)

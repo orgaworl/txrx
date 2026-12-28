@@ -258,6 +258,12 @@ impl I18n {
     pub fn save_raw_bin(self) -> &'static str {
         self.pick("保存原始接收 (.bin)", "Save Raw RX (.bin)")
     }
+    pub fn start_live_log(self) -> &'static str {
+        self.pick("开始实时落盘日志...", "Start Live Disk Log...")
+    }
+    pub fn stop_live_log(self) -> &'static str {
+        self.pick("停止实时落盘日志", "Stop Live Disk Log")
+    }
     pub fn clear(self) -> &'static str {
         self.pick("清空", "Clear")
     }

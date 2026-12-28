@@ -77,7 +77,7 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release
 
-      - name: Stage release binary (Unix)
+      - name: Stage release binary & macOS app bundle (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -86,6 +86,22 @@ jobs:
           mkdir -p dist
           cp "target/release/${{ matrix.bin }}" "${OUT}"
           chmod +x "${OUT}"
+
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            APP_DIR="dist/dmg-stage/txrx.app"
+            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+            cp "target/release/${{ matrix.bin }}" "${APP_DIR}/Contents/MacOS/txrx"
+            chmod +x "${APP_DIR}/Contents/MacOS/txrx"
+            cp assets/macos/Info.plist "${APP_DIR}/Contents/Info.plist"
+            cp assets/icons/txrx.icns "${APP_DIR}/Contents/Resources/txrx.icns"
+            codesign --force --deep --sign - "${APP_DIR}" || true
+            ln -s /Applications "dist/dmg-stage/Applications"
+            hdiutil create -volname "txrx ${TAG}" \
+              -srcfolder "dist/dmg-stage" \
+              -ov -format UDZO \
+              "dist/txrx-${TAG}-${{ matrix.target }}.dmg"
+            rm -rf "dist/dmg-stage"
+          fi
 
       - name: Stage release binary (Windows)
         if: runner.os == 'Windows'

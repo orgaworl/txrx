@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to `txrx` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Multi-Tab Sessions**: Open and monitor multiple independent serial ports concurrently in a single window (`Cmd/Ctrl+Shift+T` to open, `Cmd/Ctrl+W` to close), with live per-tab connection & recording indicators.
+- **Live Streaming Disk Logging**: Continuous buffered log streaming to disk with automatic `64 MiB` file rotation (`Save ▾ -> Start Live Disk Log...` or `--log <PATH>`) for overnight burn-in captures.
+- **CLI Launch Arguments**: Connect directly from the terminal (`txrx /dev/cu.usbserial-10 -b 115200 --hex --log capture.log`, `--framed`, `--version`, `--help`).
+- **Native Branding & Packaging**: Minimalist bidirectional TX/RX vector logo (`assets/logo.svg`), macOS `.icns` + `.app`/`.dmg` release packaging, Windows `.ico` + version metadata embedded via `build.rs`, and Linux `.desktop` launcher.
+- **Open-Source Governance**: Added `CHANGELOG.md`, `CONTRIBUTING.md`, GitHub Issue/PR templates, and a PR-only CI check workflow.
+
+### Changed
+- Renamed project, crate, binary, and repository from `gpui-serial` to `txrx` with automatic config migration from legacy `gpui-serial/config.json`.
+- Simplified Release artifacts to direct native executables (`txrx-*.exe`, `txrx-*-linux-x86_64`, `txrx-*-macos-aarch64`) plus macOS `.dmg`.
+
+## [0.1.0] - 2026-12-27
+
+### Added
+- Initial beta release of the three-column GPU-accelerated serial debugging workbench (`Left Config | Center Terminal + Manual Composer | Right Quick-Send Presets`) built with Rust 2024, GPUI, and `gpui-component`.
+- Interactive VT100/ANSI Terminal Mode and Framed Log Mode with synchronized draggable `TTY | HEX` split view, mouse drag selection, right-click copy/paste menu, and keyword search (`Cmd/Ctrl+F`).
+- Orthogonal `2 × 3` theme matrix (`Follow System / Light / Dark` × `Default / Nord / One Dark`), automatic OS language detection (`Follow System / 中文 / EN`), terminal font zoom (`Cmd/Ctrl +/-/0`), customizable shortcuts, remembered window size, and About tab.
+- 10 character encodings (`UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, `UTF-16BE`), 8 checksum/CRC engines, per-preset Manual & Periodic Timers, chunked file transfer, and `loopback://virtual` simulator.

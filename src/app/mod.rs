@@ -20,17 +20,20 @@ mod presets;
 mod right_panel;
 mod session_io;
 mod settings_modal;
+mod tabs;
 mod terminal_capture;
 mod terminal_ops;
 mod viewport_framed;
 mod viewport_terminal;
 
 pub use keybindings::*;
+pub use tabs::TabWorkbench;
 pub use terminal_capture::*;
 
 use crate::config::{ThemeMode, WorkMode, WorkspaceConfig};
 use crate::framing::{FrameAccumulator, LogBuffer, LogEntry};
 use crate::i18n::I18n;
+use crate::logger::SessionLogger;
 use crate::protocol::LineEnding;
 use crate::serial::{
     ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT, discover_ports,
@@ -222,6 +225,7 @@ pub struct SerialWorkspace {
 
     // Active handles & tasks
     session: Option<SerialSession>,
+    live_logger: Option<SessionLogger>,
     _io_task: Option<Task<()>>,
     _ticker_task: Option<Task<()>>,
     _periodic_task: Option<Task<()>>,
@@ -608,6 +612,7 @@ impl SerialWorkspace {
             quick_payload_input,
             quick_interval_input,
             session: None,
+            live_logger: None,
             _io_task: None,
             _ticker_task: ticker_task,
             _periodic_task: None,

@@ -582,6 +582,10 @@ impl SerialWorkspace {
             self.last_rate_sample = Instant::now();
         }
 
+        if let Some(logger) = &mut self.live_logger {
+            let _ = logger.flush();
+        }
+
         if dirty {
             cx.notify();
         }
@@ -594,6 +598,9 @@ impl SerialWorkspace {
     }
 
     pub(super) fn record_system_entry(&mut self, message: String) {
+        if let Some(logger) = &mut self.live_logger {
+            let _ = logger.log_system(&message);
+        }
         if self.paused {
             self.enqueue_paused(LogEntry {
                 id: 0,
@@ -616,6 +623,9 @@ impl SerialWorkspace {
         bytes: Vec<u8>,
         note: Option<String>,
     ) {
+        if let Some(logger) = &mut self.live_logger {
+            let _ = logger.log_chunk(kind, &bytes, self.config.display_mode, self.config.encoding);
+        }
         if self.paused {
             match kind {
                 EntryKind::Rx => self.log_buffer.record_wire_rx(bytes.len()),
@@ -972,6 +982,61 @@ impl SerialWorkspace {
                     Err(err) => ws.set_status(format!("Save failed: {err}"), true),
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn is_live_logging(&self) -> bool {
+        self.live_logger.is_some()
+    }
+
+    pub fn live_log_bytes(&self) -> u64 {
+        self.live_logger
+            .as_ref()
+            .map_or(0, |l| l.total_bytes_written())
+    }
+
+    pub fn start_live_log(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        match crate::logger::SessionLogger::open(path.to_path_buf()) {
+            Ok(logger) => {
+                self.live_logger = Some(logger);
+                self.set_status(format!("Live log -> {}", path.display()), false);
+            }
+            Err(err) => {
+                self.set_status(format!("Live log open failed: {err}"), true);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn stop_live_log(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut logger) = self.live_logger.take() {
+            let _ = logger.flush();
+            let total = logger.total_bytes_written();
+            let path = logger.active_path().display().to_string();
+            self.set_status(format!("Live log stopped ({total} B -> {path})"), false);
+            cx.notify();
+        }
+    }
+
+    pub fn prompt_toggle_live_log(&mut self, cx: &mut Context<Self>) {
+        if self.live_logger.is_some() {
+            self.stop_live_log(cx);
+            return;
+        }
+        let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let suggested = format!(
+            "txrx-live-{}.log",
+            chrono::Local::now().format("%Y%m%d-%H%M%S")
+        );
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(dest))) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |ws, cx| {
+                ws.start_live_log(&dest, cx);
             });
         })
         .detach();

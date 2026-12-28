@@ -1,0 +1,47 @@
+name: Bug Report
+description: Report a crash, serial I/O bug, or UI glitch in txrx
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clearly describe what happened and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Connect to ...
+        2. Switch mode to ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 10/11
+        - Linux (Wayland)
+        - Linux (X11)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: txrx Version
+      placeholder: e.g. v0.1.0 or commit hash
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: USB-UART Adapter / Serial Device (optional)
+      placeholder: e.g. CH340, CP2102, FT232RL, STM32 CDC, socat PTY, 115200 8N1
+    validations:
+      required: false

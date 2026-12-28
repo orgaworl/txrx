@@ -4,6 +4,8 @@
 
 ## Module Layout
 
+- `src/cli.rs` — Zero-dependency CLI argument parser (`PORT`, `-b/--baud`, `-l/--log`, `--hex`, `--framed`, `--version`, `--help`).
+- `src/logger.rs` — `SessionLogger` continuous buffered disk logger with automatic `64 MiB` size-based file rotation.
 - `src/protocol.rs` — Multi-encoding engine (`UTF-8`, `GBK`, `GB18030`, `Big5`, `Shift_JIS`, `EUC-KR`, `Latin-1`, `ASCII`, `UTF-16LE`, `UTF-16BE`) backed by `encoding_rs`, hex parser, C-style escape expander, and 8 checksum/CRC engines (`SUM-8`, `XOR-8`, `LRC-8`, `CRC-8`, `CRC-16/MODBUS`, `CRC-16/CCITT`, `CRC-32`).
 - `src/terminal.rs` — `TerminalScreen` interactive VT100/ANSI-lite emulator handling `\r` carriage-return overwrite, `\n`, `\x08` backspace, SGR/CSI sequences (`ESC[2J`, `ESC[K`), split multi-byte boundary reassembly, per-line 1-to-1 raw bytes for TTY|HEX split view, per-char/per-byte `ByteOrigin` (`Rx`/`Tx`) tracking, and case-insensitive keyword search.
 - `src/framing.rs` — `FrameAccumulator` packet segmenter (`NewlineWithIdle`, `PacketTimeout`, `Immediate`) and `LogBuffer` ring buffer capped at `10,000` frames / `16 MiB`.
@@ -12,6 +14,7 @@
 - `src/serial.rs` — Cross-platform port discovery, natural OS port sorting, `SerialEndpoint` trait, `VirtualLoopbackEndpoint` interactive shell/echo simulator, macOS PTY `IOSSIOSPEED` fallback, and `SerialSession` single-handle worker thread.
 - `src/theme.rs` & `src/ui_widgets.rs` — Daylight Steel Blue, Nord Dark, and One Dark `gpui_component::Theme` synchronization, calm secondary toggle variants (`soft_toggle_variant`), `SerialPalette` semantic RX/TX tokens, hardware modem-line `signal_pill` indicators, and constant-height line wrapping (`DisplayRow`).
 - `src/app/` & `src/main.rs` — Modular three-column `SerialWorkspace` split cleanly by responsibility:
+  - `src/app/tabs.rs` — `TabWorkbench` multi-tab container hosting concurrent independent `SerialWorkspace` sessions with live connection/recording tab badges.
   - `src/app/mod.rs` — `SerialWorkspace` state, constructors, `Focusable`, `Render`, and public re-exports.
   - `src/app/keybindings.rs` — GPUI actions, `ShortcutSlot`, keystroke parsing/display, and live keymap rebinding.
   - `src/app/terminal_capture.rs` — Hidden IME/keyboard capture entity (`EntityInputHandler`) for live Terminal Mode input.

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=txrx
+GenericName=Serial Port Debugger
+Comment=Cross-platform, GPU-accelerated serial port debugging workbench
+Exec=txrx %F
+Icon=txrx
+Terminal=false
+Categories=Development;HardwareSettings;Utility;
+Keywords=serial;uart;tty;embedded;modbus;hex;
+StartupWMClass=txrx

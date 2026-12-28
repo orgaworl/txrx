@@ -9,16 +9,34 @@ use gpui::{
 };
 use gpui_component::Root;
 use txrx::app::{
-    AddComposerToPresets, ClearTerminal, ExportTextLog, FocusFilterInput, OpenSettings, QuitApp,
-    RefreshPortList, SerialWorkspace, SwitchWorkMode, ToggleConnection, ToggleLanguage,
-    ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset, bind_workspace_keys,
+    AddComposerToPresets, ClearTerminal, CloseTab, ExportTextLog, FocusFilterInput, NewTab,
+    OpenSettings, QuitApp, RefreshPortList, SwitchWorkMode, TabWorkbench, ToggleConnection,
+    ToggleLanguage, ToggleLiveLog, ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset,
+    bind_workspace_keys,
 };
+use txrx::cli::CliOptions;
 use txrx::config::{WorkMode, WorkspaceConfig};
 
 fn main() {
+    let cli = match CliOptions::parse_env() {
+        Ok(opts) => opts,
+        Err(err) => {
+            eprintln!("txrx: {err}\nRun 'txrx --help' for usage.");
+            std::process::exit(2);
+        }
+    };
+    if cli.show_help {
+        print!("{}", CliOptions::help_text());
+        return;
+    }
+    if cli.show_version {
+        println!("{}", CliOptions::version_text());
+        return;
+    }
+
     Application::new()
         .with_assets(gpui_component_assets::Assets)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             gpui_component::init(cx);
             bind_workspace_keys(cx);
 
@@ -42,11 +60,15 @@ fn main() {
                 Menu {
                     name: "Port".into(),
                     items: vec![
+                        MenuItem::action("New Tab", NewTab),
+                        MenuItem::action("Close Tab", CloseTab),
+                        MenuItem::separator(),
                         MenuItem::action("Open / Close Port", ToggleConnection),
                         MenuItem::action("Refresh Ports", RefreshPortList),
                         MenuItem::separator(),
                         MenuItem::action("Add Input to Quick Presets", AddComposerToPresets),
                         MenuItem::action("Save Log...", ExportTextLog),
+                        MenuItem::action("Start / Stop Live Disk Log...", ToggleLiveLog),
                     ],
                 },
                 Menu {
@@ -81,7 +103,8 @@ fn main() {
                 ),
                 cx,
             );
-            let mut workspace_entity: Option<Entity<SerialWorkspace>> = None;
+            let mut workbench_entity: Option<Entity<TabWorkbench>> = None;
+            let cli_for_win = cli.clone();
 
             let window = cx
                 .open_window(
@@ -95,16 +118,17 @@ fn main() {
                         ..Default::default()
                     },
                     |window, cx| {
-                        let workspace = cx.new(|cx| SerialWorkspace::new(window, cx));
+                        let bench = cx.new(|cx| TabWorkbench::new(&cli_for_win, window, cx));
+                        let active = bench.read(cx).active_workspace();
                         let initial_focus =
-                            if workspace.read(cx).config.work_mode == WorkMode::Terminal {
-                                workspace.read(cx).terminal_capture.focus_handle(cx)
+                            if active.read(cx).config.work_mode == WorkMode::Terminal {
+                                active.read(cx).terminal_capture.focus_handle(cx)
                             } else {
-                                workspace.read(cx).tx_input.focus_handle(cx)
+                                active.read(cx).tx_input.focus_handle(cx)
                             };
                         window.focus(&initial_focus);
-                        workspace_entity = Some(workspace.clone());
-                        cx.new(|cx| Root::new(workspace, window, cx))
+                        workbench_entity = Some(bench.clone());
+                        cx.new(|cx| Root::new(bench, window, cx))
                     },
                 )
                 .expect("failed to open txrx main window");
@@ -113,16 +137,8 @@ fn main() {
                 cx.activate(true);
             });
 
-            let smoke_ms = std::env::var("TXRX_SMOKE_TEST_MS")
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok())
-                .or_else(|| {
-                    std::env::args()
-                        .any(|arg| arg == "--smoke-test")
-                        .then_some(800)
-                });
-
-            if let (Some(ms), Some(ws)) = (smoke_ms, workspace_entity) {
+            if let (Some(ms), Some(bench)) = (cli.smoke_test_ms, workbench_entity) {
+                let ws = bench.read(cx).active_workspace();
                 let _ = window.update(cx, |_, window, cx| {
                     ws.update(cx, |ws, cx| {
                         ws.persist_enabled = false;

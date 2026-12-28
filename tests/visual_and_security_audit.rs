@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme, Root, Sizable};
 use std::time::{Duration, Instant};
 use txrx::app::{
     AddComposerToPresets, ClearTerminal, ConnectionState, FocusFilterInput, SerialWorkspace,
-    TermEnter, ToggleThemeMode, ZoomIn, ZoomReset, bind_workspace_keys,
+    TabWorkbench, TermEnter, ToggleThemeMode, ZoomIn, ZoomReset, bind_workspace_keys,
 };
 use txrx::config::{ThemeMode, ThemePalette, WorkMode, WorkspaceConfig};
 use txrx::framing::{
@@ -1254,4 +1254,116 @@ fn real_posix_pty_hardware_endpoint_roundtrip_and_chunked_file_transfer() {
     assert_eq!(master_rx, file_payload);
 
     session.close();
+}
+
+#[gpui::test]
+async fn multi_tab_and_live_streaming_disk_log_workflow(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        bind_workspace_keys(cx);
+    });
+
+    let mut cfg = WorkspaceConfig::default();
+    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
+
+    let mut bench_slot: Option<Entity<TabWorkbench>> = None;
+    let window = cx
+        .update(|cx| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    let bench = cx.new(|cx| TabWorkbench::with_config(cfg, false, window, cx));
+                    bench_slot = Some(bench.clone());
+                    cx.new(|cx| Root::new(bench, window, cx))
+                },
+            )
+        })
+        .unwrap();
+
+    let bench = bench_slot.expect("tab workbench");
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    assert_eq!(bench.read_with(&vcx, |b, _| b.tabs.len()), 1);
+    assert!(vcx.debug_bounds("workbench-tab-bar").is_some());
+
+    // Connect Tab 0 to virtual loopback
+    let tab0 = bench.read_with(&vcx, |b, _| b.active_workspace());
+    tab0.update_in(&mut vcx, |w, _, cx| w.connect_port(cx));
+    for _ in 0..150 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if tab0.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
+            break;
+        }
+    }
+    assert_eq!(
+        tab0.read_with(&vcx, |w, _| w.connection.clone()),
+        ConnectionState::Connected
+    );
+
+    // Click '+' to spawn Tab 1 and verify independent connection + live streaming disk log
+    let new_tab_btn = vcx.debug_bounds("btn-new-tab").expect("new tab button");
+    vcx.simulate_click(new_tab_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(bench.read_with(&vcx, |b, _| b.tabs.len()), 2);
+    assert_eq!(bench.read_with(&vcx, |b, _| b.active_idx), 1);
+
+    let tab1 = bench.read_with(&vcx, |b, _| b.active_workspace());
+    let temp_dir = tempfile::tempdir().unwrap();
+    let live_log_file = temp_dir.path().join("live-session.log");
+
+    tab1.update_in(&mut vcx, |w, window, cx| {
+        w.set_port_name(VIRTUAL_LOOPBACK_PORT, window, cx);
+        w.start_live_log(&live_log_file, cx);
+        w.connect_port(cx);
+    });
+    for _ in 0..150 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if tab1.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
+            break;
+        }
+    }
+    assert!(tab1.read_with(&vcx, |w, _| w.is_live_logging()));
+
+    tab1.update_in(&mut vcx, |w, window, cx| {
+        w.set_tx_text("AT+GMR", window, cx);
+        w.transmit_composer_payload(cx);
+    });
+    for _ in 0..150 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if tab1.read_with(&vcx, |w, _| {
+            w.terminal_screen.export_all_text().contains("OK")
+        }) {
+            break;
+        }
+    }
+
+    // Close Tab 1 via close button -> flushes & closes live log, disconnects Tab 1, keeps Tab 0 connected
+    let close_tab1 = vcx
+        .debug_bounds("btn-close-tab-1")
+        .expect("close button on tab 1");
+    vcx.simulate_click(close_tab1.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(bench.read_with(&vcx, |b, _| b.tabs.len()), 1);
+    assert_eq!(bench.read_with(&vcx, |b, _| b.active_idx), 0);
+    assert_eq!(
+        tab0.read_with(&vcx, |w, _| w.connection.clone()),
+        ConnectionState::Connected
+    );
+
+    let live_contents = std::fs::read_to_string(&live_log_file).expect("live log file on disk");
+    assert!(
+        live_contents.contains("AT+GMR") && live_contents.contains("OK"),
+        "Live streaming disk log should contain TX AT+GMR and RX OK, got: {live_contents:?}"
+    );
+
+    tab0.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
 }

@@ -173,52 +173,76 @@ impl SerialWorkspace {
                                     .label(t.copy())
                                     .on_click(cx.listener(|this, _, _, cx| this.copy_all_logs(cx))),
                             )
-                            .child(
-                                div().relative().child(
-                                    Button::new("btn-save-menu")
-                                        .debug_selector(|| "btn-save-menu".to_string())
-                                        .xsmall()
-                                        .compact()
-                                        .outline()
-                                        .icon(IconName::File)
-                                        .label(t.save())
-                                        .dropdown_menu_with_anchor(Corner::TopRight, {
-                                            let save_txt = t.save_text_log().to_string();
-                                            let save_bin = t.save_raw_bin().to_string();
-                                            move |menu, _, _| {
-                                                let ws_txt = ws.clone();
-                                                let ws_bin = ws.clone();
-                                                menu.min_w(px(176.))
-                                                    .item(
-                                                        PopupMenuItem::new(save_txt.clone())
-                                                            .on_click(move |_, _, app| {
-                                                                let _ = ws_txt.update(
-                                                                    app,
-                                                                    |this, cx| {
-                                                                        this.prompt_save_log(
-                                                                            false, cx,
-                                                                        );
-                                                                    },
-                                                                );
-                                                            }),
-                                                    )
-                                                    .item(
-                                                        PopupMenuItem::new(save_bin.clone())
-                                                            .on_click(move |_, _, app| {
-                                                                let _ = ws_bin.update(
-                                                                    app,
-                                                                    |this, cx| {
-                                                                        this.prompt_save_log(
-                                                                            true, cx,
-                                                                        );
-                                                                    },
-                                                                );
-                                                            }),
-                                                    )
-                                            }
-                                        }),
-                                ),
-                            )
+                            .child({
+                                let is_rec = self.is_live_logging();
+                                let rec_bytes = self.live_log_bytes();
+                                let save_btn = Button::new("btn-save-menu")
+                                    .debug_selector(|| "btn-save-menu".to_string())
+                                    .xsmall()
+                                    .compact()
+                                    .icon(IconName::File)
+                                    .label(if is_rec { "REC" } else { t.save() });
+                                let save_btn = if is_rec {
+                                    save_btn.danger()
+                                } else {
+                                    save_btn.outline()
+                                };
+                                div().relative().child(save_btn.dropdown_menu_with_anchor(
+                                    Corner::TopRight,
+                                    {
+                                        let save_txt = t.save_text_log().to_string();
+                                        let save_bin = t.save_raw_bin().to_string();
+                                        let live_label = if is_rec {
+                                            let sz = if rec_bytes >= 1024 * 1024 {
+                                                format!("{:.1} MiB", rec_bytes as f64 / 1_048_576.0)
+                                            } else if rec_bytes >= 1024 {
+                                                format!("{:.1} KiB", rec_bytes as f64 / 1024.0)
+                                            } else {
+                                                format!("{rec_bytes} B")
+                                            };
+                                            format!("{} ({sz})", t.stop_live_log())
+                                        } else {
+                                            t.start_live_log().to_string()
+                                        };
+                                        move |menu, _, _| {
+                                            let ws_txt = ws.clone();
+                                            let ws_bin = ws.clone();
+                                            let ws_live = ws.clone();
+                                            menu.min_w(px(196.))
+                                                .item(
+                                                    PopupMenuItem::new(save_txt.clone()).on_click(
+                                                        move |_, _, app| {
+                                                            let _ =
+                                                                ws_txt.update(app, |this, cx| {
+                                                                    this.prompt_save_log(false, cx);
+                                                                });
+                                                        },
+                                                    ),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new(save_bin.clone()).on_click(
+                                                        move |_, _, app| {
+                                                            let _ =
+                                                                ws_bin.update(app, |this, cx| {
+                                                                    this.prompt_save_log(true, cx);
+                                                                });
+                                                        },
+                                                    ),
+                                                )
+                                                .separator()
+                                                .item(
+                                                    PopupMenuItem::new(live_label.clone())
+                                                        .on_click(move |_, _, app| {
+                                                            let _ =
+                                                                ws_live.update(app, |this, cx| {
+                                                                    this.prompt_toggle_live_log(cx);
+                                                                });
+                                                        }),
+                                                )
+                                        }
+                                    },
+                                ))
+                            })
                             .child(
                                 Button::new("btn-clear-log")
                                     .debug_selector(|| "btn-clear-log".to_string())
