@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="txrx logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="24" x2="0" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2430"/>
+      <stop offset="100%" stop-color="#131720"/>
+    </linearGradient>
+    <linearGradient id="tx" x1="105" y1="178" x2="396" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2F6FED"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <linearGradient id="rx" x1="407" y1="334" x2="116" y2="334" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Squircle Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" stroke="#2F384A" stroke-width="3"/>
+
+  <!-- Subtle Bus Reference Line -->
+  <line x1="108" y1="256" x2="404" y2="256" stroke="#252D3D" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- TX Lane (Top, Steel Blue, Transmit Right) -->
+  <circle cx="124" cy="178" r="19" fill="url(#tx)"/>
+  <path d="M 186 178 H 372" fill="none" stroke="url(#tx)" stroke-width="36" stroke-linecap="round"/>
+  <path d="M 326 126 L 378 178 L 326 230" fill="none" stroke="url(#tx)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- RX Lane (Bottom, Emerald, Receive Left) -->
+  <circle cx="388" cy="334" r="19" fill="url(#rx)"/>
+  <path d="M 326 334 H 140" fill="none" stroke="url(#rx)" stroke-width="36" stroke-linecap="round"/>
+  <path d="M 186 282 L 134 334 L 186 386" fill="none" stroke="url(#rx)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" alt="txrx logo" width="84">
+
 # txrx
 
 [![Release](https://github.com/orgaworl/txrx/actions/workflows/release.yml/badge.svg)](https://github.com/orgaworl/txrx/actions/workflows/release.yml)
