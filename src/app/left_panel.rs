@@ -474,15 +474,21 @@ impl SerialWorkspace {
                     )
                     // 8. Auto-Reconnect Switch
                     .child(
-                        Switch::new("sw-auto-reconn")
-                            .small()
-                            .checked(ser.auto_reconnect)
-                            .label(t.auto_reconnect())
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.config.serial.auto_reconnect = *checked;
-                                this.persist_config();
-                                cx.notify();
-                            })),
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_color(p.text_secondary).child(t.auto_reconnect()))
+                            .child(
+                                Switch::new("sw-auto-reconn")
+                                    .small()
+                                    .checked(ser.auto_reconnect)
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.config.serial.auto_reconnect = *checked;
+                                        this.persist_config();
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     // 9. Full-width Open / Close Port Primary Button
                     .child(open_btn)
@@ -549,6 +555,7 @@ impl SerialWorkspace {
                     // 11. Terminal & View Settings Section
                     .child(
                         v_flex()
+                            .w_full()
                             .pt_2()
                             .gap_2()
                             .border_t_1()
@@ -559,37 +566,50 @@ impl SerialWorkspace {
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child(t.view_section_title()),
                             )
-                            // Mode Switch: [ 终端模式 | 分帧日志 ] (calm soft-slate active fill)
+                            // Mode Row: Label + [ 终端 | 分帧 ] segmented control
                             .child(
-                                ButtonGroup::new("work-mode-tabs")
-                                    .xsmall()
-                                    .compact()
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .items_center()
                                     .child(
-                                        Button::new("mode-term-btn")
-                                            .debug_selector(|| "mode-terminal".to_string())
-                                            .label(t.mode_terminal())
-                                            .when(is_terminal, |b| b.custom(soft))
-                                            .when(!is_terminal, |b| b.outline()),
+                                        div()
+                                            .text_color(p.text_secondary)
+                                            .child(t.work_mode_label()),
                                     )
                                     .child(
-                                        Button::new("mode-dir-btn")
-                                            .debug_selector(|| "mode-direct".to_string())
-                                            .label(t.mode_direct())
-                                            .when(!is_terminal, |b| b.custom(soft))
-                                            .when(is_terminal, |b| b.outline()),
-                                    )
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
-                                        if let Some(&ix) = ixs.first() {
-                                            let mode = if ix == 0 {
-                                                WorkMode::Terminal
-                                            } else {
-                                                WorkMode::Direct
-                                            };
-                                            this.set_work_mode(mode, window, cx);
-                                        }
-                                    })),
+                                        ButtonGroup::new("work-mode-tabs")
+                                            .xsmall()
+                                            .compact()
+                                            .child(
+                                                Button::new("mode-term-btn")
+                                                    .debug_selector(|| "mode-terminal".to_string())
+                                                    .label(t.mode_terminal())
+                                                    .when(is_terminal, |b| b.custom(soft))
+                                                    .when(!is_terminal, |b| b.outline()),
+                                            )
+                                            .child(
+                                                Button::new("mode-dir-btn")
+                                                    .debug_selector(|| "mode-direct".to_string())
+                                                    .label(t.mode_direct())
+                                                    .when(!is_terminal, |b| b.custom(soft))
+                                                    .when(is_terminal, |b| b.outline()),
+                                            )
+                                            .on_click(cx.listener(
+                                                |this, ixs: &Vec<usize>, window, cx| {
+                                                    if let Some(&ix) = ixs.first() {
+                                                        let mode = if ix == 0 {
+                                                            WorkMode::Terminal
+                                                        } else {
+                                                            WorkMode::Direct
+                                                        };
+                                                        this.set_work_mode(mode, window, cx);
+                                                    }
+                                                },
+                                            )),
+                                    ),
                             )
-                            // Display Format: Independent multi-select [TTY] + [HEX] (or [文本] + [HEX])
+                            // Display Format Row: Label + independent multi-select [TTY] [HEX]
                             // At least one pane always stays enabled; selecting both shows TTY | HEX split!
                             .child({
                                 let disp = self.config.display_mode;
@@ -599,178 +619,168 @@ impl SerialWorkspace {
                                 let first_label = if is_terminal { "TTY" } else { t.view_text() };
 
                                 h_flex()
-                                    .gap_1()
+                                    .w_full()
+                                    .justify_between()
+                                    .items_center()
                                     .child(
-                                        Button::new("tty-ascii-btn")
-                                            .debug_selector(|| "mode-tty-only".to_string())
-                                            .xsmall()
-                                            .compact()
-                                            .label(first_label)
-                                            .when(tty_on, |b| b.custom(soft))
-                                            .when(!tty_on, |b| b.outline())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.display_mode =
-                                                    match this.config.display_mode {
-                                                        DisplayMode::Ascii => DisplayMode::Ascii,
-                                                        DisplayMode::Hex => DisplayMode::Mixed,
-                                                        DisplayMode::Mixed => DisplayMode::Hex,
-                                                    };
-                                                this.terminal_selection = None;
-                                                this.term_context_menu = None;
-                                                this.display_dirty = true;
-                                                this.rebuild_display_rows_if_needed();
-                                                this.recompute_search_matches();
-                                                this.persist_config();
-                                                cx.notify();
-                                            })),
+                                        div()
+                                            .text_color(p.text_secondary)
+                                            .child(t.view_format_label()),
                                     )
                                     .child(
-                                        Button::new("tty-hex-btn")
-                                            .debug_selector(|| "mode-hex-only".to_string())
-                                            .xsmall()
-                                            .compact()
-                                            .label("HEX")
-                                            .when(hex_on, |b| b.custom(soft))
-                                            .when(!hex_on, |b| b.outline())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.display_mode =
-                                                    match this.config.display_mode {
-                                                        DisplayMode::Hex => DisplayMode::Hex,
-                                                        DisplayMode::Ascii => DisplayMode::Mixed,
-                                                        DisplayMode::Mixed => DisplayMode::Ascii,
-                                                    };
-                                                this.terminal_selection = None;
-                                                this.term_context_menu = None;
-                                                this.display_dirty = true;
-                                                this.rebuild_display_rows_if_needed();
-                                                this.recompute_search_matches();
-                                                this.persist_config();
-                                                cx.notify();
-                                            })),
+                                        h_flex()
+                                            .gap_1()
+                                            .child(
+                                                Button::new("tty-ascii-btn")
+                                                    .debug_selector(|| "mode-tty-only".to_string())
+                                                    .xsmall()
+                                                    .compact()
+                                                    .label(first_label)
+                                                    .when(tty_on, |b| b.custom(soft))
+                                                    .when(!tty_on, |b| b.outline())
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.config.display_mode =
+                                                            match this.config.display_mode {
+                                                                DisplayMode::Ascii => {
+                                                                    DisplayMode::Ascii
+                                                                }
+                                                                DisplayMode::Hex => {
+                                                                    DisplayMode::Mixed
+                                                                }
+                                                                DisplayMode::Mixed => {
+                                                                    DisplayMode::Hex
+                                                                }
+                                                            };
+                                                        this.terminal_selection = None;
+                                                        this.term_context_menu = None;
+                                                        this.display_dirty = true;
+                                                        this.rebuild_display_rows_if_needed();
+                                                        this.recompute_search_matches();
+                                                        this.persist_config();
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("tty-hex-btn")
+                                                    .debug_selector(|| "mode-hex-only".to_string())
+                                                    .xsmall()
+                                                    .compact()
+                                                    .label("HEX")
+                                                    .when(hex_on, |b| b.custom(soft))
+                                                    .when(!hex_on, |b| b.outline())
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.config.display_mode =
+                                                            match this.config.display_mode {
+                                                                DisplayMode::Hex => {
+                                                                    DisplayMode::Hex
+                                                                }
+                                                                DisplayMode::Ascii => {
+                                                                    DisplayMode::Mixed
+                                                                }
+                                                                DisplayMode::Mixed => {
+                                                                    DisplayMode::Ascii
+                                                                }
+                                                            };
+                                                        this.terminal_selection = None;
+                                                        this.term_context_menu = None;
+                                                        this.display_dirty = true;
+                                                        this.rebuild_display_rows_if_needed();
+                                                        this.recompute_search_matches();
+                                                        this.persist_config();
+                                                        cx.notify();
+                                                    })),
+                                            ),
                                     )
                             })
                             // Framing selector when in Framed Log mode
                             .when(!is_terminal, |el| {
-                                    el.child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .text_color(p.text_secondary)
-                                                    .child(t.framing_label()),
-                                            )
-                                            .child(
-                                                div().relative().child(
-                                                    Button::new("btn-framing")
-                                                        .xsmall()
-                                                        .compact()
-                                                        .outline()
-                                                        .label(framing_short)
-                                                        .dropdown_menu({
-                                                            let ws = ws.clone();
-                                                            move |mut menu, _, _| {
-                                                                for preset in FramingMode::PRESETS {
-                                                                    let ws_item = ws.clone();
-                                                                    menu = menu.item(
-                                                                        PopupMenuItem::new(
-                                                                            preset.label(),
-                                                                        )
-                                                                        .checked(
-                                                                            preset
-                                                                                == current_framing,
-                                                                        )
-                                                                        .on_click(
-                                                                            move |_, _, app| {
-                                                                                let _ = ws_item
-                                                                                    .update(
-                                                                                        app,
-                                                                                        |this,
-                                                                                         cx| {
-                                                                                            this.flush_pending_rx_now();
-                                                                                            this.config.framing_mode = preset;
-                                                                                            this.accumulator.set_mode(preset);
-                                                                                            this.persist_config();
-                                                                                            cx.notify();
-                                                                                        },
-                                                                                    );
-                                                                            },
-                                                                        ),
-                                                                    );
-                                                                }
-                                                                menu
+                                el.child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_color(p.text_secondary)
+                                                .child(t.framing_label()),
+                                        )
+                                        .child(
+                                            div().relative().child(
+                                                Button::new("btn-framing")
+                                                    .xsmall()
+                                                    .compact()
+                                                    .outline()
+                                                    .label(framing_short)
+                                                    .dropdown_menu({
+                                                        let ws = ws.clone();
+                                                        move |mut menu, _, _| {
+                                                            for preset in FramingMode::PRESETS {
+                                                                let ws_item = ws.clone();
+                                                                menu = menu.item(
+                                                                    PopupMenuItem::new(
+                                                                        preset.label(),
+                                                                    )
+                                                                    .checked(
+                                                                        preset == current_framing,
+                                                                    )
+                                                                    .on_click(
+                                                                        move |_, _, app| {
+                                                                            let _ = ws_item.update(
+                                                                                app,
+                                                                                |this, cx| {
+                                                                                    this.flush_pending_rx_now();
+                                                                                    this.config.framing_mode = preset;
+                                                                                    this.accumulator.set_mode(preset);
+                                                                                    this.persist_config();
+                                                                                    cx.notify();
+                                                                                },
+                                                                            );
+                                                                        },
+                                                                    ),
+                                                                );
                                                             }
-                                                        }),
-                                                ),
+                                                            menu
+                                                        }
+                                                    }),
                                             ),
-                                    )
-                                },
-                            )
-                            // Compact View Toggle Buttons
+                                        ),
+                                )
+                            })
+                            // Local Echo switch row
                             .child(
                                 h_flex()
-                                    .flex_wrap()
-                                    .gap_1()
+                                    .w_full()
+                                    .justify_between()
+                                    .items_center()
                                     .child(
-                                        Button::new("tog-echo")
-                                            .xsmall()
-                                            .compact()
-                                            .when(self.config.terminal_local_echo, |b| {
-                                                b.custom(soft)
-                                            })
-                                            .when(!self.config.terminal_local_echo, |b| b.outline())
-                                            .label(t.local_echo())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.terminal_local_echo =
-                                                    !this.config.terminal_local_echo;
-                                                this.persist_config();
-                                                cx.notify();
-                                            })),
+                                        div()
+                                            .text_color(p.text_secondary)
+                                            .child(t.local_echo()),
                                     )
-                                    .when(!is_terminal, |el| {
-                                            el.child(
-                                                Button::new("tog-time")
-                                                    .xsmall()
-                                                    .compact()
-                                                    .when(self.config.show_timestamps, |b| {
-                                                        b.custom(soft)
-                                                    })
-                                                    .when(!self.config.show_timestamps, |b| {
-                                                        b.outline()
-                                                    })
-                                                    .label(t.time())
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.config.show_timestamps =
-                                                            !this.config.show_timestamps;
-                                                        this.persist_config();
-                                                        cx.notify();
-                                                    })),
-                                            )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "tog-echo".to_string())
                                             .child(
-                                                Button::new("tog-wrap")
-                                                    .xsmall()
-                                                    .compact()
-                                                    .when(self.config.word_wrap, |b| b.custom(soft))
-                                                    .when(!self.config.word_wrap, |b| b.outline())
-                                                    .label(t.wrap())
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.config.word_wrap =
-                                                            !this.config.word_wrap;
-                                                        this.display_dirty = true;
-                                                        this.rebuild_display_rows_if_needed();
-                                                        this.persist_config();
-                                                        cx.notify();
-                                                    })),
-                                            )
-                                        },
+                                                Switch::new("tog-echo")
+                                                    .small()
+                                                    .checked(self.config.terminal_local_echo)
+                                                    .on_click(cx.listener(
+                                                        |this, checked: &bool, _, cx| {
+                                                            this.config.terminal_local_echo =
+                                                                *checked;
+                                                            this.persist_config();
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                            ),
                                     ),
                             )
                             // RX/TX Color Distinction row with live RX/TX swatch legend
                             .child(
                                 h_flex()
+                                    .w_full()
                                     .justify_between()
                                     .items_center()
-                                    .pt_1()
                                     .child(
                                         h_flex()
                                             .gap_1p5()
@@ -819,7 +829,67 @@ impl SerialWorkspace {
                                                     )),
                                             ),
                                     ),
-                            ),
+                            )
+                            // Framed Log extra switch rows (Timestamps / Word Wrap)
+                            .when(!is_terminal, |el| {
+                                el.child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_color(p.text_secondary)
+                                                .child(t.time()),
+                                        )
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "tog-time".to_string())
+                                                .child(
+                                                    Switch::new("tog-time")
+                                                        .small()
+                                                        .checked(self.config.show_timestamps)
+                                                        .on_click(cx.listener(
+                                                            |this, checked: &bool, _, cx| {
+                                                                this.config.show_timestamps =
+                                                                    *checked;
+                                                                this.persist_config();
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_color(p.text_secondary)
+                                                .child(t.wrap()),
+                                        )
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "tog-wrap".to_string())
+                                                .child(
+                                                    Switch::new("tog-wrap")
+                                                        .small()
+                                                        .checked(self.config.word_wrap)
+                                                        .on_click(cx.listener(
+                                                            |this, checked: &bool, _, cx| {
+                                                                this.config.word_wrap = *checked;
+                                                                this.display_dirty = true;
+                                                                this.rebuild_display_rows_if_needed();
+                                                                this.persist_config();
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                            }),
                     ),
             )
     }

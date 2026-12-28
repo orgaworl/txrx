@@ -868,11 +868,39 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         DisplayMode::Mixed
     );
 
-    // Verify RX/TX colorize toggle works in Left Column
+    // Verify RX/TX colorize & Local Echo switches + right-edge alignment across Terminal & View rows
     assert!(ws.read_with(&vcx, |w, _| w.config.colorize_rx_tx));
+    let mode_dir_btn = vcx.debug_bounds("mode-direct").expect("Framed mode button");
+    let echo_btn = vcx.debug_bounds("tog-echo").expect("Local Echo switch");
     let colorize_btn = vcx
         .debug_bounds("tog-colorize-rx-tx")
         .expect("RX/TX colorize toggle");
+    let right_ref = f32::from(colorize_btn.right());
+    for (name, b) in [
+        ("mode-direct", mode_dir_btn),
+        ("mode-hex-only", hex_toggle),
+        ("tog-echo", echo_btn),
+    ] {
+        let diff = (f32::from(b.right()) - right_ref).abs();
+        assert!(
+            diff <= 4.0,
+            "{name} right edge ({:?}) should align with tog-colorize-rx-tx ({right_ref})",
+            b.right()
+        );
+    }
+    let echo_before = ws.read_with(&vcx, |w, _| w.config.terminal_local_echo);
+    vcx.simulate_click(echo_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.terminal_local_echo),
+        !echo_before
+    );
+    vcx.simulate_click(echo_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.terminal_local_echo),
+        echo_before
+    );
     vcx.simulate_click(colorize_btn.center(), Modifiers::none());
     vcx.run_until_parked();
     assert!(!ws.read_with(&vcx, |w, _| w.config.colorize_rx_tx));

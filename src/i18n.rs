@@ -148,6 +148,12 @@ impl I18n {
     pub fn framing_label(self) -> &'static str {
         self.pick("分帧", "Framing")
     }
+    pub fn work_mode_label(self) -> &'static str {
+        self.pick("模式", "Mode")
+    }
+    pub fn view_format_label(self) -> &'static str {
+        self.pick("视图", "View")
+    }
     pub fn open(self) -> &'static str {
         self.pick("打开串口", "Open Port")
     }
@@ -161,10 +167,10 @@ impl I18n {
         self.pick("取消重连", "Cancel Retry")
     }
     pub fn mode_direct(self) -> &'static str {
-        self.pick("分帧日志", "Framed")
+        self.pick("分帧", "Framed")
     }
     pub fn mode_terminal(self) -> &'static str {
-        self.pick("终端模式", "Terminal")
+        self.pick("终端", "Terminal")
     }
     pub fn port_placeholder(self) -> &'static str {
         self.pick("串口路径 / COMx", "Port / COMx")
@@ -199,16 +205,16 @@ impl I18n {
         self.pick("混合", "Mix")
     }
     pub fn time(self) -> &'static str {
-        self.pick("时间", "Time")
+        self.pick("显示时间", "Timestamps")
     }
     pub fn wrap(self) -> &'static str {
-        self.pick("换行", "Wrap")
+        self.pick("自动换行", "Word Wrap")
     }
     pub fn follow(self) -> &'static str {
         self.pick("跟随", "Follow")
     }
     pub fn local_echo(self) -> &'static str {
-        self.pick("回显", "Echo")
+        self.pick("本地回显", "Local Echo")
     }
     pub fn pause(self) -> &'static str {
         self.pick("暂停", "Pause")
