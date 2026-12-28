@@ -385,6 +385,6 @@ impl Render for TabWorkbench {
                 ws.update(cx, |w, cx| w.prompt_toggle_live_log(cx));
             }))
             .child(tab_strip)
-            .child(div().flex_1().min_h_0().w_full().child(active))
+            .child(v_flex().flex_1().min_h_0().w_full().child(active))
     }
 }

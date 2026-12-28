@@ -468,11 +468,35 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 12);
 
     // Verify "+ Add Preset" sits on Row A toolbar ABOVE the bottom "Send" button
+    // AND the bottom multi-line tx_input stretches full width (never collapses to 80px!).
     let add_preset_b = vcx.debug_bounds("btn-add-preset").unwrap();
     let send_now_b = vcx.debug_bounds("btn-send-now").unwrap();
+    let tx_wrap_b = vcx.debug_bounds("tx-composer-wrap").unwrap();
     assert!(
         add_preset_b.bottom() <= send_now_b.top() + px(4.0),
         "+ Add Preset button should be on the composer toolbar row above Send: add={add_preset_b:?}, send={send_now_b:?}"
+    );
+    assert!(
+        tx_wrap_b.size.width > px(360.0),
+        "Bottom tx_input wrapper must fill composer width (not collapse to 80px): {tx_wrap_b:?}"
+    );
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.set_tx_text("whoamipwdclearwoa1234567890", window, cx);
+    });
+    vcx.run_until_parked();
+    let tx_wrap_1line = vcx.debug_bounds("tx-composer-wrap").unwrap();
+    assert!(
+        tx_wrap_1line.size.width > px(360.0) && tx_wrap_1line.size.height < px(36.0),
+        "A 27-char single-line command must stay on 1 line (not wrap inside a narrow 80px box): {tx_wrap_1line:?}"
+    );
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.set_tx_text("whoami\npwdclearwoa\njdflaj", window, cx);
+    });
+    vcx.run_until_parked();
+    let tx_wrap_3line = vcx.debug_bounds("tx-composer-wrap").unwrap();
+    assert!(
+        tx_wrap_3line.size.width > px(360.0) && tx_wrap_3line.size.height < px(76.0),
+        "A 3-line multi-line command must stay 3 lines tall without narrow 80px line wrapping: {tx_wrap_3line:?}"
     );
 
     // 2c. Verify unambiguous Text/HEX mode switching clears invalid-hex flag on plain text

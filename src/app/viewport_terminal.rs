@@ -290,8 +290,9 @@ impl SerialWorkspace {
             .border_b_1()
             .border_color(p.border)
             .child(
-                div()
+                h_flex()
                     .flex_1()
+                    .min_w_0()
                     .max_w(px(320.))
                     .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                         if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
@@ -306,6 +307,8 @@ impl SerialWorkspace {
                     }))
                     .child(
                         Input::new(&self.search_input)
+                            .flex_1()
+                            .w_full()
                             .xsmall()
                             .cleanable(true)
                             .prefix(

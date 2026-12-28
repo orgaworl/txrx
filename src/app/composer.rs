@@ -43,6 +43,7 @@ impl SerialWorkspace {
         v_flex()
             .id("panel-manual-send")
             .debug_selector(|| "panel-manual-send".to_string())
+            .w_full()
             .px_2p5()
             .py_2()
             .gap_1p5()
@@ -320,13 +321,15 @@ impl SerialWorkspace {
             // Row B: Multi-Line Auto-Grow Payload Input (Enter = Send, Shift+Enter = Newline) + Send Button
             .child(
                 h_flex()
+                    .w_full()
                     .gap_1p5()
                     .items_end()
                     .child(
-                        div()
+                        h_flex()
                             .key_context("TxComposer")
+                            .debug_selector(|| "tx-composer-wrap".to_string())
                             .flex_1()
-                            .min_w(px(80.))
+                            .min_w_0()
                             .on_action(cx.listener(|this, _: &TxComposerSend, _, cx| {
                                 if !this.show_settings {
                                     this.transmit_composer_payload(cx);
@@ -355,6 +358,8 @@ impl SerialWorkspace {
                             }))
                             .child(
                                 Input::new(&self.tx_input)
+                                    .flex_1()
+                                    .w_full()
                                     .small()
                                     .cleanable(true)
                                     .when(is_hex_tx, |el| {

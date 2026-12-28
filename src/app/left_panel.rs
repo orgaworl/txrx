@@ -172,8 +172,12 @@ impl SerialWorkspace {
                                 h_flex()
                                     .gap_1()
                                     .child(
-                                        div().flex_1().min_w_0().child(
-                                            Input::new(&self.port_input).xsmall().disabled(busy),
+                                        h_flex().flex_1().min_w_0().child(
+                                            Input::new(&self.port_input)
+                                                .flex_1()
+                                                .w_full()
+                                                .xsmall()
+                                                .disabled(busy),
                                         ),
                                     )
                                     .child(
