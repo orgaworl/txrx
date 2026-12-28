@@ -340,6 +340,39 @@ impl I18n {
     pub fn copy_config_path(self) -> &'static str {
         self.pick("复制配置路径", "Copy Config Path")
     }
+    pub fn auto_check_updates(self) -> &'static str {
+        self.pick("启动时自动检查更新", "Check for updates on launch")
+    }
+    pub fn check_for_updates(self) -> &'static str {
+        self.pick("检查更新", "Check for Updates")
+    }
+    pub fn checking_updates(self) -> &'static str {
+        self.pick("正在检查更新...", "Checking for updates...")
+    }
+    pub fn up_to_date(self) -> &'static str {
+        self.pick("当前已是最新版本", "You're up to date")
+    }
+    pub fn update_available(self) -> &'static str {
+        self.pick("发现新版本", "Update available")
+    }
+    pub fn update_now(self) -> &'static str {
+        self.pick("立即更新", "Update Now")
+    }
+    pub fn downloading_update(self) -> &'static str {
+        self.pick("正在下载更新...", "Downloading update...")
+    }
+    pub fn restart_to_apply(self) -> &'static str {
+        self.pick(
+            "更新已就绪，请重启应用",
+            "Update installed — restart to apply",
+        )
+    }
+    pub fn restart_now(self) -> &'static str {
+        self.pick("立即重启", "Restart Now")
+    }
+    pub fn release_notes(self) -> &'static str {
+        self.pick("查看发布页", "Release Notes")
+    }
     pub fn about_desc(self) -> &'static str {
         self.pick(
             "基于 Rust + GPUI 构建的跨平台 GPU 加速串口调试工作台",

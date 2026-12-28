@@ -27,6 +27,7 @@ actions!(
         NewTab,
         CloseTab,
         ToggleLiveLog,
+        CheckUpdates,
         QuitApp,
     ]
 );

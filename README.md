@@ -16,7 +16,7 @@ Cross-platform, GPU-accelerated serial port debugging workbench built with Rust 
 
 ## Installation
 
-Download prebuilt binaries (macOS `.dmg` / CLI binary, Linux binary, Windows `.exe`) from [GitHub Releases](https://github.com/orgaworl/txrx/releases), or install from source (`Rust 1.88+`):
+Download portable executables or native installers (macOS `.dmg`, Linux `.deb`, Windows `-setup.exe`) from [GitHub Releases](https://github.com/orgaworl/txrx/releases), or install from source (`Rust 1.88+`):
 
 ```sh
 # Install via Cargo

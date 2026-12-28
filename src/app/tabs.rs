@@ -1,10 +1,11 @@
 //! Multi-tab workbench hosting multiple independent [`SerialWorkspace`] sessions.
 
-use super::{CloseTab, ConnectionState, NewTab, SerialWorkspace, ToggleLiveLog};
+use super::{CloseTab, ConnectionState, NewTab, SerialWorkspace, SettingsTab, ToggleLiveLog};
 use crate::cli::CliOptions;
 use crate::config::{WorkMode, WorkspaceConfig};
 use crate::protocol::DisplayMode;
 use crate::theme::SerialPalette;
+use crate::updater::UpdateStatus;
 use gpui::{
     App, Context, Entity, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Render, Styled, Subscription, Window, div, prelude::*, px,
@@ -329,6 +330,42 @@ impl Render for TabWorkbench {
                     this.add_tab(window, cx);
                 })),
         );
+
+        let update_pill = match &active.read(cx).update_status {
+            UpdateStatus::Available(info) => Some((format!("↑ {}", info.tag_name), p.primary)),
+            UpdateStatus::ReadyToRestart { tag, .. } => Some((format!("↻ {tag}"), p.success)),
+            _ => None,
+        };
+        if let Some((badge_text, badge_color)) = update_pill {
+            tab_strip = tab_strip.child(div().flex_1()).child(
+                div()
+                    .id("btn-tab-update-badge")
+                    .debug_selector(|| "btn-tab-update-badge".to_string())
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(10.))
+                    .bg(badge_color.opacity(0.14))
+                    .border_1()
+                    .border_color(badge_color.opacity(0.35))
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(badge_color)
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            let ws = this.active_workspace();
+                            ws.update(cx, |w, cx| {
+                                w.show_settings = true;
+                                w.settings_tab = SettingsTab::About;
+                                w.recording_shortcut = None;
+                                cx.notify();
+                            });
+                        }),
+                    )
+                    .child(badge_text),
+            );
+        }
 
         v_flex()
             .size_full()

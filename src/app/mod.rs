@@ -41,6 +41,7 @@ use crate::serial::{
 use crate::terminal::{ByteOrigin, TerminalMatch, TerminalScreen};
 use crate::theme::{SerialPalette, platform_mono_font, sync_component_theme_and_locale};
 use crate::ui_widgets::DisplayRow;
+use crate::updater::UpdateStatus;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
@@ -208,6 +209,7 @@ pub struct SerialWorkspace {
     pub show_settings: bool,
     pub settings_tab: SettingsTab,
     pub recording_shortcut: Option<ShortcutSlot>,
+    pub update_status: UpdateStatus,
     pub persist_enabled: bool,
     suppress_tx_change: bool,
     suppress_quick_change: bool,
@@ -231,6 +233,7 @@ pub struct SerialWorkspace {
     _periodic_task: Option<Task<()>>,
     active_preset_timers: BTreeMap<usize, Task<()>>,
     _reconnect_task: Option<Task<()>>,
+    _update_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -538,6 +541,19 @@ impl SerialWorkspace {
         let dtr = config.serial.dtr_on_open;
         let rts = config.serial.rts_on_open;
         let framing = config.framing_mode;
+        let update_task = if spawn_ticker && persist_enabled && config.auto_check_updates {
+            Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update(cx, |ws, cx| {
+                    if ws.config.auto_check_updates && ws.update_status == UpdateStatus::Idle {
+                        ws.check_for_updates(true, cx);
+                    }
+                });
+            }))
+        } else {
+            None
+        };
+
         let ready_msg = t.ready().to_string();
 
         Self {
@@ -599,6 +615,7 @@ impl SerialWorkspace {
             show_settings: false,
             settings_tab: SettingsTab::Appearance,
             recording_shortcut: None,
+            update_status: UpdateStatus::Idle,
             persist_enabled,
             suppress_tx_change: false,
             suppress_quick_change: false,
@@ -618,6 +635,7 @@ impl SerialWorkspace {
             _periodic_task: None,
             active_preset_timers: BTreeMap::new(),
             _reconnect_task: None,
+            _update_task: update_task,
             _subscriptions: subscriptions,
         }
     }
@@ -814,6 +832,12 @@ impl Render for SerialWorkspace {
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.toggle_settings(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CheckUpdates, _, cx| {
+                this.show_settings = true;
+                this.settings_tab = SettingsTab::About;
+                this.recording_shortcut = None;
+                this.check_for_updates(false, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
                 let next = this.config.terminal_font_size.saturating_add(1);

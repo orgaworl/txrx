@@ -1042,6 +1042,105 @@ impl SerialWorkspace {
         .detach();
     }
 
+    pub fn check_for_updates(&mut self, silent: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.update_status,
+            crate::updater::UpdateStatus::Checking
+                | crate::updater::UpdateStatus::Downloading { .. }
+        ) {
+            return;
+        }
+        if !silent {
+            self.update_status = crate::updater::UpdateStatus::Checking;
+            cx.notify();
+        }
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        self._update_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(
+                    async move { crate::updater::check_for_updates_blocking(&current) },
+                )
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                match result {
+                    Ok(Some(info)) => {
+                        ws.update_status = crate::updater::UpdateStatus::Available(info);
+                    }
+                    Ok(None) => {
+                        if !silent || ws.update_status == crate::updater::UpdateStatus::Checking {
+                            ws.update_status = crate::updater::UpdateStatus::UpToDate;
+                        }
+                    }
+                    Err(err) => {
+                        if !silent {
+                            ws.update_status = crate::updater::UpdateStatus::Error(err);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn install_available_update(&mut self, cx: &mut Context<Self>) {
+        let info = match &self.update_status {
+            crate::updater::UpdateStatus::Available(info) => info.clone(),
+            _ => return,
+        };
+        if info.binary_download_url.is_none() {
+            let url = info
+                .installer_download_url
+                .as_deref()
+                .unwrap_or(&info.html_url);
+            crate::updater::open_url_in_browser(url);
+            return;
+        }
+        let tag = info.tag_name.clone();
+        self.update_status = crate::updater::UpdateStatus::Downloading { tag: tag.clone() };
+        cx.notify();
+
+        self._update_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(
+                    async move { crate::updater::download_and_replace_blocking(&info) },
+                )
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                match result {
+                    Ok(target_path) => {
+                        ws.update_status = crate::updater::UpdateStatus::ReadyToRestart {
+                            tag: tag.clone(),
+                            target_path,
+                        };
+                        ws.set_status(format!("Updated to {tag}. Restart txrx to apply."), false);
+                    }
+                    Err(err) => {
+                        ws.update_status = crate::updater::UpdateStatus::Error(err.clone());
+                        ws.set_status(err, true);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn restart_after_update(&mut self, cx: &mut Context<Self>) {
+        let target_path = match &self.update_status {
+            crate::updater::UpdateStatus::ReadyToRestart { target_path, .. } => target_path.clone(),
+            _ => return,
+        };
+        self.stop_live_log(cx);
+        self.disconnect_port(cx);
+        match crate::updater::spawn_restarted_executable(&target_path) {
+            Ok(()) => cx.quit(),
+            Err(err) => {
+                self.update_status = crate::updater::UpdateStatus::Error(err.clone());
+                self.set_status(err, true);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn copy_all_logs(&mut self, cx: &mut Context<Self>) {
         let text =
             if self.config.work_mode == WorkMode::Terminal && !self.terminal_screen.is_empty() {

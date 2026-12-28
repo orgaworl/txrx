@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::switch::Switch;
-use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
@@ -382,9 +382,45 @@ impl SerialWorkspace {
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "N/A".to_string());
             let cfg_path_copy = cfg_path.clone();
+            let auto_update = self.config.auto_check_updates;
+            let upd = self.update_status.clone();
+
+            let (upd_text, upd_color) = match &upd {
+                crate::updater::UpdateStatus::Idle => {
+                    (format!("v{}", env!("CARGO_PKG_VERSION")), p.text_secondary)
+                }
+                crate::updater::UpdateStatus::Checking => {
+                    (t.checking_updates().to_string(), p.text_secondary)
+                }
+                crate::updater::UpdateStatus::UpToDate => (t.up_to_date().to_string(), p.success),
+                crate::updater::UpdateStatus::Available(info) => (
+                    format!("{}: {}", t.update_available(), info.tag_name),
+                    p.primary,
+                ),
+                crate::updater::UpdateStatus::Downloading { tag } => {
+                    (format!("{} ({tag})", t.downloading_update()), p.primary)
+                }
+                crate::updater::UpdateStatus::ReadyToRestart { tag, .. } => {
+                    (format!("{} ({tag})", t.restart_to_apply()), p.success)
+                }
+                crate::updater::UpdateStatus::Error(msg) => (msg.clone(), p.danger),
+            };
+
+            let release_url = match &upd {
+                crate::updater::UpdateStatus::Available(info) => info.html_url.clone(),
+                _ => crate::updater::RELEASES_PAGE_URL.to_string(),
+            };
+            let is_busy_update = matches!(
+                upd,
+                crate::updater::UpdateStatus::Checking
+                    | crate::updater::UpdateStatus::Downloading { .. }
+            );
 
             v_flex()
+                .id("settings-about-scroll")
                 .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
                 .p_4()
                 .gap_3()
                 .text_xs()
@@ -418,6 +454,122 @@ impl SerialWorkspace {
                         )
                         .child(div().text_color(p.text_secondary).child(t.about_desc())),
                 )
+                // Software Update Card
+                .child(
+                    v_flex()
+                        .p_2p5()
+                        .gap_2()
+                        .rounded(px(6.))
+                        .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(upd_color)
+                                        .child(upd_text),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .when(
+                                            matches!(
+                                                upd,
+                                                crate::updater::UpdateStatus::Available(_)
+                                            ),
+                                            |el| {
+                                                el.child(
+                                                    Button::new("btn-install-update")
+                                                        .debug_selector(|| {
+                                                            "btn-install-update".to_string()
+                                                        })
+                                                        .xsmall()
+                                                        .compact()
+                                                        .primary()
+                                                        .label(t.update_now())
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.install_available_update(cx);
+                                                        })),
+                                                )
+                                            },
+                                        )
+                                        .when(
+                                            matches!(
+                                                upd,
+                                                crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                            ),
+                                            |el| {
+                                                el.child(
+                                                    Button::new("btn-restart-app")
+                                                        .debug_selector(|| {
+                                                            "btn-restart-app".to_string()
+                                                        })
+                                                        .xsmall()
+                                                        .compact()
+                                                        .primary()
+                                                        .label(t.restart_now())
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.restart_after_update(cx);
+                                                        })),
+                                                )
+                                            },
+                                        )
+                                        .when(
+                                            !matches!(
+                                                upd,
+                                                crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                            ),
+                                            |el| {
+                                                el.child(
+                                                    Button::new("btn-check-updates")
+                                                        .debug_selector(|| {
+                                                            "btn-check-updates".to_string()
+                                                        })
+                                                        .xsmall()
+                                                        .compact()
+                                                        .outline()
+                                                        .disabled(is_busy_update)
+                                                        .label(t.check_for_updates())
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.check_for_updates(false, cx);
+                                                        })),
+                                                )
+                                            },
+                                        ),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(p.border)
+                                .child(
+                                    div()
+                                        .text_color(p.text_secondary)
+                                        .child(t.auto_check_updates()),
+                                )
+                                .child(
+                                    Switch::new("sw-auto-update")
+                                        .small()
+                                        .checked(auto_update)
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.config.auto_check_updates = *checked;
+                                            this.persist_config();
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
                 .child(
                     v_flex()
                         .p_2p5()
@@ -443,21 +595,33 @@ impl SerialWorkspace {
                         ),
                 )
                 .child(
-                    h_flex().gap_2().child(
-                        Button::new("btn-copy-cfg-path")
-                            .xsmall()
-                            .compact()
-                            .outline()
-                            .icon(IconName::Copy)
-                            .label(t.copy_config_path())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    cfg_path_copy.clone(),
-                                ));
-                                this.set_status("Config path copied.", false);
-                                cx.notify();
-                            })),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("btn-copy-cfg-path")
+                                .xsmall()
+                                .compact()
+                                .outline()
+                                .icon(IconName::Copy)
+                                .label(t.copy_config_path())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        cfg_path_copy.clone(),
+                                    ));
+                                    this.set_status("Config path copied.", false);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("btn-release-notes")
+                                .xsmall()
+                                .compact()
+                                .outline()
+                                .label(t.release_notes())
+                                .on_click(move |_, _, _| {
+                                    crate::updater::open_url_in_browser(&release_url);
+                                }),
+                        ),
                 )
                 .into_any_element()
         } else {

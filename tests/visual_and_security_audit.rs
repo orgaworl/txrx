@@ -364,9 +364,35 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.run_until_parked();
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 12);
 
-    // Switch to About tab inside Settings modal and verify it renders cleanly
+    // Switch to About tab inside Settings modal and verify update controls render cleanly
     let about_tab = vcx.debug_bounds("tab-settings-about").unwrap();
     vcx.simulate_click(about_tab.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("btn-check-updates").is_some(),
+        "About tab should display Check for Updates button"
+    );
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.update_status = txrx::updater::UpdateStatus::Available(txrx::updater::ReleaseInfo {
+            tag_name: "v0.2.0".to_string(),
+            title: "txrx v0.2.0".to_string(),
+            html_url: "https://github.com/orgaworl/txrx/releases/tag/v0.2.0".to_string(),
+            prerelease: false,
+            binary_download_url: Some("https://example.com/txrx".to_string()),
+            binary_asset_name: Some("txrx-v0.2.0-macos-aarch64".to_string()),
+            installer_download_url: Some("https://example.com/txrx.dmg".to_string()),
+        });
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("btn-install-update").is_some(),
+        "About tab should show Update Now button when a newer release is available"
+    );
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.update_status = txrx::updater::UpdateStatus::Idle;
+        cx.notify();
+    });
     vcx.run_until_parked();
 
     // Switch to Shortcuts tab inside Settings modal, verify default Enter/Shift+Enter, record custom shortcut, then reset!

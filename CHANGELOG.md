@@ -10,7 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Multi-Tab Sessions**: Open and monitor multiple independent serial ports concurrently in a single window (`Cmd/Ctrl+Shift+T` to open, `Cmd/Ctrl+W` to close), with live per-tab connection & recording indicators.
 - **Live Streaming Disk Logging**: Continuous buffered log streaming to disk with automatic `64 MiB` file rotation (`Save ▾ -> Start Live Disk Log...` or `--log <PATH>`) for overnight burn-in captures.
 - **CLI Launch Arguments**: Connect directly from the terminal (`txrx /dev/cu.usbserial-10 -b 115200 --hex --log capture.log`, `--framed`, `--version`, `--help`).
-- **Native Branding & Packaging**: Minimalist bidirectional TX/RX vector logo (`assets/logo.svg`), macOS `.icns` + `.app`/`.dmg` release packaging, Windows `.ico` + version metadata embedded via `build.rs`, and Linux `.desktop` launcher.
+- **In-App Auto-Update**: Automatic startup & manual update checks against GitHub Releases (`Settings -> About` and `txrx -> Check for Updates...`), non-intrusive tab-bar update badge, native binary magic verification, one-click in-place self-update, and instant restart.
+- **Portable + Installer Releases**: Every release ships both portable executables and native installers across all three platforms (`macOS .dmg`, `Linux .deb`, `Windows Inno Setup -setup.exe`).
+- **Native Branding & Packaging**: Minimalist bidirectional TX/RX vector logo (`assets/logo.svg`), runtime macOS Dock/`Cmd+Tab` icon injection, macOS `.icns` + `.app`/`.dmg`, Windows `.ico` + version metadata embedded via `build.rs`, and Linux `.desktop` launcher.
 - **Open-Source Governance**: Added `CHANGELOG.md`, `CONTRIBUTING.md`, GitHub Issue/PR templates, and a PR-only CI check workflow.
 
 ### Changed

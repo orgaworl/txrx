@@ -11,3 +11,4 @@ pub mod serial;
 pub mod terminal;
 pub mod theme;
 pub mod ui_widgets;
+pub mod updater;

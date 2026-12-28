@@ -77,11 +77,12 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release
 
-      - name: Stage release binary & macOS app bundle (Unix)
+      - name: Stage portable binary & native installer (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME:-dev}"
+          VER="${TAG#v}"
           OUT="dist/txrx-${TAG}-${{ matrix.target }}${{ matrix.ext }}"
           mkdir -p dist
           cp "target/release/${{ matrix.bin }}" "${OUT}"
@@ -92,7 +93,7 @@ jobs:
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp "target/release/${{ matrix.bin }}" "${APP_DIR}/Contents/MacOS/txrx"
             chmod +x "${APP_DIR}/Contents/MacOS/txrx"
-            cp assets/macos/Info.plist "${APP_DIR}/Contents/Info.plist"
+            sed "s|<string>0.1.0</string>|<string>${VER}</string>|g" assets/macos/Info.plist > "${APP_DIR}/Contents/Info.plist"
             cp assets/icons/txrx.icns "${APP_DIR}/Contents/Resources/txrx.icns"
             codesign --force --deep --sign - "${APP_DIR}" || true
             ln -s /Applications "dist/dmg-stage/Applications"
@@ -101,15 +102,55 @@ jobs:
               -ov -format UDZO \
               "dist/txrx-${TAG}-${{ matrix.target }}.dmg"
             rm -rf "dist/dmg-stage"
+          elif [ "${{ runner.os }}" = "Linux" ]; then
+            DEB_VER="${VER}"
+            if ! [[ "${DEB_VER}" =~ ^[0-9] ]]; then
+              DEB_VER="0.0.0"
+            fi
+            DEB_DIR="dist/deb-stage"
+            mkdir -p "${DEB_DIR}/DEBIAN" \
+              "${DEB_DIR}/usr/bin" \
+              "${DEB_DIR}/usr/share/applications" \
+              "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps"
+            cp "target/release/${{ matrix.bin }}" "${DEB_DIR}/usr/bin/txrx"
+            chmod 0755 "${DEB_DIR}/usr/bin/txrx"
+            cp assets/linux/txrx.desktop "${DEB_DIR}/usr/share/applications/txrx.desktop"
+            cp assets/icons/txrx-256.png "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps/txrx.png"
+            cat > "${DEB_DIR}/DEBIAN/control" <<EOF
+          Package: txrx
+          Version: ${DEB_VER}
+          Section: devel
+          Priority: optional
+          Architecture: amd64
+          Maintainer: orgaworl <https://github.com/orgaworl/txrx>
+          Depends: libc6, libudev1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1, libfreetype6
+          Description: Cross-platform, GPU-accelerated serial port debugging workbench
+           A fast, minimalist serial port debugging workbench built with Rust and GPUI.
+          EOF
+            dpkg-deb --root-owner-group --build "${DEB_DIR}" "dist/txrx-${TAG}-${{ matrix.target }}.deb"
+            rm -rf "${DEB_DIR}"
           fi
 
-      - name: Stage release binary (Windows)
+      - name: Stage portable binary & native installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          $ver = $tag.TrimStart("v")
+          if (-not ($ver -match '^\d+\.\d+\.\d+')) { $ver = "0.1.0" }
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-          Copy-Item "target/release/${{ matrix.bin }}" "dist/txrx-$tag-${{ matrix.target }}${{ matrix.ext }}"
+          Copy-Item "target/release/${{ matrix.bin }}" "dist/txrx-$tag-${{ matrix.target }}-portable.exe"
+
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$ver" "/DOutputFilename=txrx-$tag-${{ matrix.target }}-setup" "assets\windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload release asset
         uses: actions/upload-artifact@v4

@@ -9,8 +9,8 @@ use gpui::{
 };
 use gpui_component::Root;
 use txrx::app::{
-    AddComposerToPresets, ClearTerminal, CloseTab, ExportTextLog, FocusFilterInput, NewTab,
-    OpenSettings, QuitApp, RefreshPortList, SwitchWorkMode, TabWorkbench, ToggleConnection,
+    AddComposerToPresets, CheckUpdates, ClearTerminal, CloseTab, ExportTextLog, FocusFilterInput,
+    NewTab, OpenSettings, QuitApp, RefreshPortList, SwitchWorkMode, TabWorkbench, ToggleConnection,
     ToggleLanguage, ToggleLiveLog, ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset,
     bind_workspace_keys,
 };
@@ -34,6 +34,8 @@ fn main() {
         return;
     }
 
+    txrx::updater::cleanup_stale_update_files();
+
     Application::new()
         .with_assets(gpui_component_assets::Assets)
         .run(move |cx: &mut App| {
@@ -49,6 +51,7 @@ fn main() {
                     name: "txrx".into(),
                     items: vec![
                         MenuItem::action("Settings...", OpenSettings),
+                        MenuItem::action("Check for Updates...", CheckUpdates),
                         MenuItem::separator(),
                         MenuItem::action("Quit txrx", QuitApp),
                     ],
