@@ -113,7 +113,7 @@ fn main() {
                 .open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_min_size: Some(size(px(820.), px(480.))),
+                        window_min_size: Some(size(px(900.), px(580.))),
                         titlebar: Some(TitlebarOptions {
                             title: Some("txrx".into()),
                             ..Default::default()

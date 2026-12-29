@@ -7,7 +7,7 @@ use crate::protocol::{DisplayMode, format_hex_upper, format_text_encoded};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
     ClipboardItem, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, prelude::*, px, uniform_list,
+    div, prelude::*, px, rems, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{IconName, Sizable, h_flex};
@@ -133,8 +133,8 @@ impl SerialWorkspace {
                                 .when(show_ts, |el| {
                                     el.child(
                                         div()
-                                            .w(px(82.))
-                                            .text_size(px(10.5))
+                                            .w(rems(5.2))
+                                            .text_size(rems(0.68))
                                             .text_color(p.text_muted)
                                             .whitespace_nowrap()
                                             .child(if row.is_continuation {
@@ -147,8 +147,8 @@ impl SerialWorkspace {
                                 .when(show_dir, |el| {
                                     el.child(
                                         div()
-                                            .w(px(26.))
-                                            .text_size(px(10.5))
+                                            .w(rems(1.75))
+                                            .text_size(rems(0.68))
                                             .text_color(if row.is_continuation {
                                                 p.text_muted
                                             } else {
@@ -217,12 +217,12 @@ impl SerialWorkspace {
                 .justify_between()
                 .gap_2()
                 .px_2p5()
-                .h(px(26.))
+                .h(rems(1.75))
                 .bg(p.bg_panel)
                 .border_t_1()
                 .border_color(p.border)
                 .font_family(platform_mono_font())
-                .text_size(px(11.))
+                .text_size(rems(0.7))
                 .child(
                     h_flex()
                         .gap_2()

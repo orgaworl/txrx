@@ -476,8 +476,8 @@ impl Default for WorkspaceConfig {
             terminal_font_size: 12,
             ui_scale_percent: 100,
             auto_check_updates: true,
-            window_width: 1120,
-            window_height: 680,
+            window_width: 1240,
+            window_height: 760,
             keybindings: KeybindingsConfig::default(),
             show_quick_panel: false,
             quick_commands: default_quick_commands(),
@@ -604,8 +604,8 @@ impl WorkspaceConfig {
         self.auto_scroll = true;
         self.terminal_font_size = self.terminal_font_size.clamp(10, 18);
         self.ui_scale_percent = self.ui_scale_percent.clamp(80, 150);
-        self.window_width = self.window_width.clamp(820, 3840);
-        self.window_height = self.window_height.clamp(480, 2160);
+        self.window_width = self.window_width.clamp(900, 3840);
+        self.window_height = self.window_height.clamp(580, 2160);
         self.keybindings.sanitize();
         if self.tx_history.len() > MAX_TX_HISTORY {
             self.tx_history.truncate(MAX_TX_HISTORY);

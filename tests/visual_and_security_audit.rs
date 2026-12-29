@@ -359,7 +359,7 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.run_until_parked();
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.ui_scale_percent), 105);
     vcx.update(|window, _| {
-        assert!((f32::from(window.rem_size()) - 16.8).abs() < 0.05);
+        assert!((f32::from(window.rem_size()) - 20.16).abs() < 0.05);
     });
 
     let scale_reset = vcx.debug_bounds("btn-scale-reset").unwrap();
@@ -367,7 +367,7 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.run_until_parked();
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.ui_scale_percent), 100);
     vcx.update(|window, _| {
-        assert!((f32::from(window.rem_size()) - 16.0).abs() < 0.05);
+        assert!((f32::from(window.rem_size()) - 19.2).abs() < 0.05);
     });
 
     let scale_dec = vcx.debug_bounds("btn-scale-dec").unwrap();
@@ -486,7 +486,7 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.run_until_parked();
     let tx_wrap_1line = vcx.debug_bounds("tx-composer-wrap").unwrap();
     assert!(
-        tx_wrap_1line.size.width > px(360.0) && tx_wrap_1line.size.height < px(36.0),
+        tx_wrap_1line.size.width > px(360.0) && tx_wrap_1line.size.height < px(42.0),
         "A 27-char single-line command must stay on 1 line (not wrap inside a narrow 80px box): {tx_wrap_1line:?}"
     );
     ws.update_in(&mut vcx, |w, window, cx| {
@@ -495,7 +495,7 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.run_until_parked();
     let tx_wrap_3line = vcx.debug_bounds("tx-composer-wrap").unwrap();
     assert!(
-        tx_wrap_3line.size.width > px(360.0) && tx_wrap_3line.size.height < px(76.0),
+        tx_wrap_3line.size.width > px(360.0) && tx_wrap_3line.size.height < px(90.0),
         "A 3-line multi-line command must stay 3 lines tall without narrow 80px line wrapping: {tx_wrap_3line:?}"
     );
 
@@ -523,8 +523,8 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
         "8E1"
     );
 
-    // 3. Resize down to minimum 3-column size 820x480 and verify zero clipping or column overlap
-    vcx.simulate_resize(size(px(820.), px(480.)));
+    // 3. Resize down to minimum 3-column size 900x580 and verify zero clipping or column overlap
+    vcx.simulate_resize(size(px(900.), px(580.)));
     vcx.run_until_parked();
 
     let left_sm = vcx.debug_bounds("col-left-config").unwrap();
@@ -537,8 +537,8 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     for sel in core_selectors {
         let b = vcx
             .debug_bounds(sel)
-            .unwrap_or_else(|| panic!("Missing '{sel}' at 820x480"));
-        assert_within_viewport(sel, b, 820.0, 480.0);
+            .unwrap_or_else(|| panic!("Missing '{sel}' at 900x580"));
+        assert_within_viewport(sel, b, 900.0, 580.0);
     }
 }
 

@@ -288,9 +288,19 @@ pub fn sync_component_theme_and_locale(
     }
 }
 
+/// Baseline visual multiplier that maps user-facing `100%` UI scale to a comfortable
+/// default density (equivalent to the previous `120%` scale).
+pub const BASE_UI_SCALE: f32 = 1.2;
+
+/// Computes the effective GPUI layout scale factor for a user-facing percentage (`80%`–`150%`).
+#[inline]
+pub fn effective_ui_scale(scale_percent: u16) -> f32 {
+    ((scale_percent.clamp(80, 150) as f32) / 100.0) * BASE_UI_SCALE
+}
+
 /// Applies global UI scaling (`80%`–`150%`) to GPUI's root `rem` unit and `gpui-component` theme metrics.
 pub fn apply_ui_scale(scale_percent: u16, window: Option<&mut Window>, cx: &mut App) {
-    let scale = (scale_percent.clamp(80, 150) as f32) / 100.0;
+    let scale = effective_ui_scale(scale_percent);
     let theme = Theme::global_mut(cx);
     theme.font_size = px(16.0 * scale);
     theme.mono_font_size = px(13.0 * scale);

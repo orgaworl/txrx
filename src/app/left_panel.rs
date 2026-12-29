@@ -11,7 +11,7 @@ use crate::theme::{SerialPalette, platform_mono_font};
 use crate::ui_widgets::signal_pill;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, prelude::*, px,
+    div, prelude::*, px, rems,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::Input;
@@ -89,7 +89,7 @@ impl SerialWorkspace {
                     .justify_between()
                     .items_center()
                     .px_2p5()
-                    .h(px(32.))
+                    .h(rems(2.0))
                     .bg(p.bg_header)
                     .border_b_1()
                     .border_color(p.border)
@@ -246,7 +246,7 @@ impl SerialWorkspace {
                                 h_flex()
                                     .gap_1()
                                     .child(
-                                        div().w(px(106.)).child(
+                                        div().w(rems(6.6)).child(
                                             Input::new(&self.baud_input)
                                                 .xsmall()
                                                 .disabled(busy)

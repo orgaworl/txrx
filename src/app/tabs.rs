@@ -276,9 +276,9 @@ impl Render for TabWorkbench {
                     .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
                     .child(
                         div()
-                            .max_w(px(160.))
+                            .max_w(rems(10.5))
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(rems(0.7))
                             .font_weight(if is_active {
                                 gpui::FontWeight::MEDIUM
                             } else {
@@ -350,7 +350,7 @@ impl Render for TabWorkbench {
                     .bg(badge_color.opacity(0.14))
                     .border_1()
                     .border_color(badge_color.opacity(0.35))
-                    .text_size(px(10.5))
+                    .text_size(rems(0.66))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(badge_color)
                     .cursor_pointer()

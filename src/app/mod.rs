@@ -866,8 +866,8 @@ impl Render for SerialWorkspace {
                     .with_state(&self.columns_resize_state)
                     .child(
                         resizable_panel()
-                            .size(px(236.))
-                            .size_range(px(196.)..px(380.))
+                            .size(px(256.))
+                            .size_range(px(214.)..px(420.))
                             .child(left_col),
                     )
                     .child(
@@ -877,8 +877,8 @@ impl Render for SerialWorkspace {
                     )
                     .child(
                         resizable_panel()
-                            .size(px(266.))
-                            .size_range(px(210.)..px(440.))
+                            .size(px(280.))
+                            .size_range(px(224.)..px(460.))
                             .child(right_col),
                     ),
             )

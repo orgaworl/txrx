@@ -5,7 +5,7 @@ use crate::protocol::{ChecksumAlgo, LineEnding, TxMode};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
     Context, Corner, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled, div,
-    prelude::*, px,
+    prelude::*, px, rems,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::Input;
@@ -222,7 +222,7 @@ impl SerialWorkspace {
                                     ),
                             )
                             .child(
-                                div().w(px(52.)).child(
+                                div().w(rems(3.5)).child(
                                     Input::new(&self.periodic_input)
                                         .xsmall()
                                         .disabled(self.periodic_active)

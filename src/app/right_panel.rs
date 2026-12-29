@@ -6,7 +6,7 @@ use crate::protocol::{ChecksumAlgo, LineEnding, TxMode};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, prelude::*, px,
+    div, prelude::*, px, rems,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::Input;
@@ -155,7 +155,7 @@ impl SerialWorkspace {
                                     .gap_1()
                                     .items_center()
                                     .child(
-                                        div().w(px(72.)).child(
+                                        div().w(rems(4.5)).child(
                                             Input::new(&self.quick_interval_input)
                                                 .xsmall()
                                                 .when(self.quick_interval_invalid, |el| {
@@ -367,7 +367,7 @@ impl SerialWorkspace {
                     .justify_between()
                     .items_center()
                     .px_2p5()
-                    .h(px(32.))
+                    .h(rems(2.0))
                     .bg(p.bg_header)
                     .border_b_1()
                     .border_color(p.border)

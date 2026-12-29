@@ -9,7 +9,7 @@ use gpui::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
 impl SerialWorkspace {
     #[inline]
     pub(super) fn ui_scale(&self) -> f32 {
-        (self.config.ui_scale_percent.clamp(80, 150) as f32) / 100.0
+        crate::theme::effective_ui_scale(self.config.ui_scale_percent)
     }
 
     #[inline]
