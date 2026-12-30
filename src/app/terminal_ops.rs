@@ -3,7 +3,7 @@
 use super::{SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TermPos, TerminalSelection};
 use crate::config::WorkMode;
 use crate::protocol::DisplayMode;
-use crate::terminal::visual_col_to_char_idx;
+use crate::terminal::{visual_col_to_char_idx, wrap_hex_char_ranges, wrap_tty_char_ranges};
 use gpui::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
 
 impl SerialWorkspace {
@@ -22,8 +22,148 @@ impl SerialWorkspace {
         self.term_font_size_px() + 8.0 * self.ui_scale()
     }
 
+    #[inline]
+    pub(super) fn term_tty_wrap_cols(&self) -> usize {
+        let raw_w = f32::from(self.tty_pane_bounds.get().size.width);
+        let view_w = if raw_w > 40.0 { raw_w } else { 320.0 };
+        let usable_w = (view_w - TERM_PAD_X * 2.0 - 4.0).max(24.0);
+        ((usable_w / self.term_char_width_px.max(4.0)).floor() as usize).max(4)
+    }
+
+    #[inline]
+    pub(super) fn term_hex_bytes_per_row(&self) -> usize {
+        let raw_w = f32::from(self.hex_pane_bounds.get().size.width);
+        let view_w = if raw_w > 40.0 { raw_w } else { 320.0 };
+        let usable_w = (view_w - TERM_PAD_X * 2.0 - 4.0).max(24.0);
+        let cols = (usable_w / self.term_char_width_px.max(4.0)).floor() as usize;
+        ((cols + 1) / 3).max(1)
+    }
+
+    pub(super) fn wrapped_char_ranges_for_line(
+        &self,
+        pane: SelectionPane,
+        line_str: &str,
+    ) -> Vec<(usize, usize)> {
+        if !self.config.word_wrap {
+            return vec![(0, line_str.chars().count())];
+        }
+        match pane {
+            SelectionPane::Tty => wrap_tty_char_ranges(line_str, self.term_tty_wrap_cols()),
+            SelectionPane::Hex => {
+                wrap_hex_char_ranges(line_str.len(), self.term_hex_bytes_per_row())
+            }
+        }
+    }
+
+    /// Number of visual rows occupied by logical terminal line `line_ix`.
+    /// In `TTY | HEX` split mode, both panes share `max(tty_rows, hex_rows)` so every logical line
+    /// remains strictly aligned 1-to-1 across both panes.
+    pub(super) fn visual_row_span_for_line(&self, line_ix: usize) -> usize {
+        if !self.config.word_wrap {
+            return 1;
+        }
+        match self.config.display_mode {
+            DisplayMode::Ascii => {
+                self.terminal_screen
+                    .tty_wrapped_row_count(line_ix, self.term_tty_wrap_cols(), true)
+            }
+            DisplayMode::Hex => self
+                .terminal_screen
+                .hex_wrapped_row_count(line_ix, self.term_hex_bytes_per_row()),
+            DisplayMode::Mixed => {
+                let tty = self.terminal_screen.tty_wrapped_row_count(
+                    line_ix,
+                    self.term_tty_wrap_cols(),
+                    true,
+                );
+                let hex = self
+                    .terminal_screen
+                    .hex_wrapped_row_count(line_ix, self.term_hex_bytes_per_row());
+                tty.max(hex)
+            }
+        }
+    }
+
+    pub fn total_terminal_visual_rows(&self) -> usize {
+        let line_count = self.terminal_screen.total_lines(true).max(1);
+        if !self.config.word_wrap {
+            return line_count;
+        }
+        let tty_cols = self.term_tty_wrap_cols();
+        let hex_bpr = self.term_hex_bytes_per_row();
+        let disp = self.config.display_mode;
+        let mut total = 0usize;
+        for ix in 0..line_count {
+            let span = match disp {
+                DisplayMode::Ascii => self
+                    .terminal_screen
+                    .tty_wrapped_row_count(ix, tty_cols, true),
+                DisplayMode::Hex => self.terminal_screen.hex_wrapped_row_count(ix, hex_bpr),
+                DisplayMode::Mixed => self
+                    .terminal_screen
+                    .tty_wrapped_row_count(ix, tty_cols, true)
+                    .max(self.terminal_screen.hex_wrapped_row_count(ix, hex_bpr)),
+            };
+            total += span;
+        }
+        total.max(1)
+    }
+
+    pub(super) fn visual_row_to_logical(&self, visual_row: usize) -> (usize, usize) {
+        let line_count = self.terminal_screen.total_lines(true).max(1);
+        if !self.config.word_wrap {
+            return (visual_row.min(line_count - 1), 0);
+        }
+        let tty_cols = self.term_tty_wrap_cols();
+        let hex_bpr = self.term_hex_bytes_per_row();
+        let disp = self.config.display_mode;
+        let mut acc = 0usize;
+        for ix in 0..line_count {
+            let span = match disp {
+                DisplayMode::Ascii => self
+                    .terminal_screen
+                    .tty_wrapped_row_count(ix, tty_cols, true),
+                DisplayMode::Hex => self.terminal_screen.hex_wrapped_row_count(ix, hex_bpr),
+                DisplayMode::Mixed => self
+                    .terminal_screen
+                    .tty_wrapped_row_count(ix, tty_cols, true)
+                    .max(self.terminal_screen.hex_wrapped_row_count(ix, hex_bpr)),
+            };
+            if visual_row < acc + span {
+                return (ix, visual_row - acc);
+            }
+            acc += span;
+        }
+        (line_count - 1, 0)
+    }
+
+    pub(super) fn logical_to_visual_row(&self, logical_line: usize, sub_row: usize) -> usize {
+        if !self.config.word_wrap {
+            return logical_line;
+        }
+        let line_count = self.terminal_screen.total_lines(true).max(1);
+        let target = logical_line.min(line_count - 1);
+        let tty_cols = self.term_tty_wrap_cols();
+        let hex_bpr = self.term_hex_bytes_per_row();
+        let disp = self.config.display_mode;
+        let mut acc = 0usize;
+        for ix in 0..target {
+            acc += match disp {
+                DisplayMode::Ascii => self
+                    .terminal_screen
+                    .tty_wrapped_row_count(ix, tty_cols, true),
+                DisplayMode::Hex => self.terminal_screen.hex_wrapped_row_count(ix, hex_bpr),
+                DisplayMode::Mixed => self
+                    .terminal_screen
+                    .tty_wrapped_row_count(ix, tty_cols, true)
+                    .max(self.terminal_screen.hex_wrapped_row_count(ix, hex_bpr)),
+            };
+        }
+        acc + sub_row
+    }
+
     pub(super) fn terminal_max_vscroll(&self) -> f32 {
-        let count = self.terminal_screen.total_lines(true).max(1) as f32;
+        let count = self.total_terminal_visual_rows().max(1) as f32;
         let row_h = self.term_row_height_px();
         let content_h = count * row_h + TERM_PAD_Y * 2.0 + 14.0;
         let active_bounds = if self.config.display_mode == DisplayMode::Hex {
@@ -37,6 +177,9 @@ impl SerialWorkspace {
     }
 
     pub(super) fn terminal_max_hscroll(&self, pane: SelectionPane) -> f32 {
+        if self.config.word_wrap {
+            return 0.0;
+        }
         let max_cols = self
             .terminal_screen
             .max_visual_cols(pane == SelectionPane::Hex) as f32;
@@ -144,22 +287,41 @@ impl SerialWorkspace {
             } else {
                 self.tty_pane_bounds.get()
             };
-            let view_h = f32::from(active_bounds.size.height).max(200.0);
-            let target_y = (hit.row as f32 * self.term_row_height_px() - view_h * 0.35)
-                .clamp(0.0, self.terminal_max_vscroll());
-            self.term_vscroll_px = target_y;
-
             let pane = if hit.in_hex {
                 SelectionPane::Hex
             } else {
                 SelectionPane::Tty
             };
-            let view_w = f32::from(active_bounds.size.width).max(120.0);
-            let target_x = (hit.col_start as f32 * self.term_char_width_px - view_w * 0.25)
-                .clamp(0.0, self.terminal_max_hscroll(pane));
-            match pane {
-                SelectionPane::Tty => self.term_tty_hscroll_px = target_x,
-                SelectionPane::Hex => self.term_hex_hscroll_px = target_x,
+            let sub_row = if self.config.word_wrap {
+                let line_str = match pane {
+                    SelectionPane::Tty => self.terminal_screen.line_at(hit.row, false),
+                    SelectionPane::Hex => self.terminal_screen.hex_line_at(hit.row),
+                };
+                let ranges = self.wrapped_char_ranges_for_line(pane, &line_str);
+                ranges
+                    .iter()
+                    .position(|&(_, hi)| hit.col_start < hi)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let target_vrow = self.logical_to_visual_row(hit.row, sub_row);
+            let view_h = f32::from(active_bounds.size.height).max(200.0);
+            let target_y = (target_vrow as f32 * self.term_row_height_px() - view_h * 0.35)
+                .clamp(0.0, self.terminal_max_vscroll());
+            self.term_vscroll_px = target_y;
+
+            if self.config.word_wrap {
+                self.term_tty_hscroll_px = 0.0;
+                self.term_hex_hscroll_px = 0.0;
+            } else {
+                let view_w = f32::from(active_bounds.size.width).max(120.0);
+                let target_x = (hit.col_start as f32 * self.term_char_width_px - view_w * 0.25)
+                    .clamp(0.0, self.terminal_max_hscroll(pane));
+                match pane {
+                    SelectionPane::Tty => self.term_tty_hscroll_px = target_x,
+                    SelectionPane::Hex => self.term_hex_hscroll_px = target_x,
+                }
             }
         } else if let Some(&row_ix) = self.framed_search_rows.get(self.search_cursor) {
             self.log_scroll
@@ -172,13 +334,18 @@ impl SerialWorkspace {
             SelectionPane::Tty => self.tty_pane_bounds.get(),
             SelectionPane::Hex => self.hex_pane_bounds.get(),
         };
-        let hscroll = match pane {
-            SelectionPane::Tty => self.term_tty_hscroll_px,
-            SelectionPane::Hex => self.term_hex_hscroll_px,
+        let hscroll = if self.config.word_wrap {
+            0.0
+        } else {
+            match pane {
+                SelectionPane::Tty => self.term_tty_hscroll_px,
+                SelectionPane::Hex => self.term_hex_hscroll_px,
+            }
         };
-        let line_count = self.terminal_screen.total_lines(true).max(1);
+        let total_vrows = self.total_terminal_visual_rows().max(1);
         let rel_y = (f32::from(pos.y - bounds.top()) - TERM_PAD_Y + self.term_vscroll_px).max(0.0);
-        let row = ((rel_y / self.term_row_height_px()).floor() as usize).min(line_count - 1);
+        let vrow = ((rel_y / self.term_row_height_px()).floor() as usize).min(total_vrows - 1);
+        let (row, sub_row) = self.visual_row_to_logical(vrow);
 
         let rel_x = (f32::from(pos.x - bounds.left()) - TERM_PAD_X + hscroll).max(0.0);
         let target_col = rel_x / self.term_char_width_px.max(4.0);
@@ -186,7 +353,21 @@ impl SerialWorkspace {
             SelectionPane::Tty => self.terminal_screen.line_at(row, false),
             SelectionPane::Hex => self.terminal_screen.hex_line_at(row),
         };
-        let col = visual_col_to_char_idx(&line_str, target_col);
+        let col = if self.config.word_wrap {
+            let ranges = self.wrapped_char_ranges_for_line(pane, &line_str);
+            if let Some(&(seg_lo, seg_hi)) = ranges.get(sub_row) {
+                let seg_str: String = line_str
+                    .chars()
+                    .skip(seg_lo)
+                    .take(seg_hi.saturating_sub(seg_lo))
+                    .collect();
+                seg_lo + visual_col_to_char_idx(&seg_str, target_col)
+            } else {
+                line_str.chars().count()
+            }
+        } else {
+            visual_col_to_char_idx(&line_str, target_col)
+        };
         TermPos { row, col }
     }
 

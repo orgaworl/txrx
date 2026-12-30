@@ -529,6 +529,70 @@ impl TerminalScreen {
         }
     }
 
+    /// Returns the exact number of wrapped visual rows needed to display TTY line `index`
+    /// within `max_cols` monospace columns (zero heap allocations).
+    pub fn tty_wrapped_row_count(
+        &self,
+        index: usize,
+        max_cols: usize,
+        include_cursor: bool,
+    ) -> usize {
+        let max_cols = max_cols.max(2);
+        if let Some(line) = self.lines.get(index) {
+            if line.visual_cols <= max_cols {
+                return 1;
+            }
+            if line.text.is_ascii() {
+                return line.text.len().div_ceil(max_cols).max(1);
+            }
+            let mut rows = 1usize;
+            let mut cur_cols = 0usize;
+            for ch in line.text.chars() {
+                let w = char_visual_width(ch);
+                if cur_cols > 0 && cur_cols + w > max_cols {
+                    rows += 1;
+                    cur_cols = 0;
+                }
+                cur_cols += w;
+            }
+            return rows;
+        }
+        if index != self.lines.len() {
+            return 1;
+        }
+        let mut rows = 1usize;
+        let mut cur_cols = 0usize;
+        let push_width = |w: usize, rows: &mut usize, cur_cols: &mut usize| {
+            if *cur_cols > 0 && *cur_cols + w > max_cols {
+                *rows += 1;
+                *cur_cols = 0;
+            }
+            *cur_cols += w;
+        };
+        for (i, &ch) in self.active_line.iter().enumerate() {
+            if include_cursor && i == self.cursor_col {
+                push_width(1, &mut rows, &mut cur_cols);
+            }
+            push_width(char_visual_width(ch), &mut rows, &mut cur_cols);
+        }
+        if include_cursor && self.cursor_col >= self.active_line.len() {
+            push_width(1, &mut rows, &mut cur_cols);
+        }
+        rows
+    }
+
+    /// Returns the exact number of wrapped visual rows needed to display HEX line `index`
+    /// with `bytes_per_row` bytes per visual row in O(1) time.
+    pub fn hex_wrapped_row_count(&self, index: usize, bytes_per_row: usize) -> usize {
+        let bytes_per_row = bytes_per_row.max(1);
+        let byte_len = self.raw_bytes_at(index).len();
+        if byte_len == 0 {
+            1
+        } else {
+            byte_len.div_ceil(bytes_per_row)
+        }
+    }
+
     /// Extracts selected text across `[start_row..=end_row]` using character indices in either
     /// the TTY pane (`hex_pane = false`) or the synchronized HEX pane (`hex_pane = true`).
     pub fn extract_selection(
@@ -650,6 +714,50 @@ pub fn char_visual_width(ch: char) -> usize {
 /// Total visual monospace column width of `text`.
 pub fn str_visual_cols(text: &str) -> usize {
     text.chars().map(char_visual_width).sum()
+}
+
+/// Wraps a TTY line into visual sub-row char-index ranges `[char_start..char_end]`
+/// such that each sub-row's visual monospace column width stays `<= max_cols`.
+pub fn wrap_tty_char_ranges(line: &str, max_cols: usize) -> Vec<(usize, usize)> {
+    let max_cols = max_cols.max(2);
+    let mut ranges = Vec::new();
+    let mut seg_start = 0usize;
+    let mut cur_cols = 0usize;
+    let mut char_idx = 0usize;
+
+    for ch in line.chars() {
+        let w = char_visual_width(ch);
+        if cur_cols > 0 && cur_cols + w > max_cols {
+            ranges.push((seg_start, char_idx));
+            seg_start = char_idx;
+            cur_cols = 0;
+        }
+        cur_cols += w;
+        char_idx += 1;
+    }
+
+    if ranges.is_empty() || seg_start < char_idx {
+        ranges.push((seg_start, char_idx));
+    }
+    ranges
+}
+
+/// Wraps a space-separated uppercase HEX string (`"AA BB CC ..."`) into visual sub-row
+/// char-index ranges `[char_start..char_end]` aligned strictly on byte boundaries so a
+/// two-digit hex byte is never split across lines and no wrapped continuation begins with a space.
+pub fn wrap_hex_char_ranges(hex_len: usize, bytes_per_row: usize) -> Vec<(usize, usize)> {
+    if hex_len == 0 {
+        return vec![(0, 0)];
+    }
+    let step = bytes_per_row.max(1) * 3;
+    let mut ranges = Vec::with_capacity(hex_len.div_ceil(step).max(1));
+    let mut start = 0usize;
+    while start < hex_len {
+        let end = (start + step - 1).min(hex_len);
+        ranges.push((start, end));
+        start += step;
+    }
+    ranges
 }
 
 /// Maps a floating-point monospace column offset back to a character index in `text`.
@@ -858,5 +966,40 @@ mod tests {
             capped.max_visual_cols(false) < 20,
             "Cached max width must recompute downward when longest line is evicted"
         );
+    }
+
+    #[test]
+    fn wraps_tty_cjk_and_hex_on_byte_boundaries_consistently() {
+        let mut term = TerminalScreen::default();
+        term.feed_bytes(b"0123456789\r\n", CharEncoding::Utf8);
+        term.feed_bytes("你好世界AB\r\n".as_bytes(), CharEncoding::Utf8);
+        term.feed_bytes(b"abcd", CharEncoding::Utf8); // active line (exact 4 cols)
+
+        // ASCII 10 chars with max_cols = 4 -> 3 rows: "0123", "4567", "89"
+        let r0 = wrap_tty_char_ranges(&term.line_at(0, false), 4);
+        assert_eq!(r0, vec![(0, 4), (4, 8), (8, 10)]);
+        assert_eq!(term.tty_wrapped_row_count(0, 4, true), r0.len());
+
+        // CJK "你好世界AB" with max_cols = 5 -> "你好" (4 cols), "世界A" (5 cols), "B" (1 col)
+        let r1 = wrap_tty_char_ranges(&term.line_at(1, false), 5);
+        assert_eq!(r1, vec![(0, 2), (2, 5), (5, 6)]);
+        assert_eq!(term.tty_wrapped_row_count(1, 5, true), r1.len());
+
+        // Active line "abcd" (4 cols) + cursor '▋' (1 col) at max_cols = 4 -> wraps to 2 rows!
+        let r2_cursor = wrap_tty_char_ranges(&term.line_at(2, true), 4);
+        assert_eq!(r2_cursor, vec![(0, 4), (4, 5)]);
+        assert_eq!(term.tty_wrapped_row_count(2, 4, true), r2_cursor.len());
+        assert_eq!(term.tty_wrapped_row_count(2, 4, false), 1);
+
+        // HEX wrapping: 12 bytes ("30 31 ... 0D 0A", len = 35) at 4 bytes/row -> 3 clean byte-aligned rows
+        let hex0 = term.hex_line_at(0);
+        let hr0 = wrap_hex_char_ranges(hex0.len(), 4);
+        assert_eq!(hr0, vec![(0, 11), (12, 23), (24, 35)]);
+        assert_eq!(term.hex_wrapped_row_count(0, 4), hr0.len());
+        for &(lo, hi) in &hr0 {
+            let slice = &hex0[lo..hi];
+            assert!(!slice.starts_with(' ') && !slice.ends_with(' '));
+            assert_eq!((slice.len() + 1) % 3, 0);
+        }
     }
 }

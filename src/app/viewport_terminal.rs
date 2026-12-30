@@ -459,7 +459,7 @@ impl SerialWorkspace {
                 .child(t.empty_online_terminal());
         }
 
-        let line_count = self.terminal_screen.total_lines(true).max(1);
+        let total_vrows = self.total_terminal_visual_rows().max(1);
         let disp = self.config.display_mode;
 
         // Keep vertical scroll pinned to bottom when auto_scroll is armed, else clamped cleanly
@@ -480,7 +480,7 @@ impl SerialWorkspace {
             DisplayMode::Mixed => {
                 let left_tty = self.render_terminal_text_pane(
                     SelectionPane::Tty,
-                    line_count,
+                    total_vrows,
                     show_cursor,
                     max_tty_h,
                     p,
@@ -488,7 +488,7 @@ impl SerialWorkspace {
                 );
                 let right_hex = self.render_terminal_text_pane(
                     SelectionPane::Hex,
-                    line_count,
+                    total_vrows,
                     false,
                     max_hex_h,
                     p,
@@ -551,12 +551,12 @@ impl SerialWorkspace {
                     .into_any_element()
             }
             DisplayMode::Hex => self
-                .render_terminal_text_pane(SelectionPane::Hex, line_count, false, max_hex_h, p, cx)
+                .render_terminal_text_pane(SelectionPane::Hex, total_vrows, false, max_hex_h, p, cx)
                 .into_any_element(),
             DisplayMode::Ascii => self
                 .render_terminal_text_pane(
                     SelectionPane::Tty,
-                    line_count,
+                    total_vrows,
                     show_cursor,
                     max_tty_h,
                     p,
@@ -603,12 +603,13 @@ impl SerialWorkspace {
             })
     }
 
-    /// Renders a clipped, horizontally-scrollable, mouse-selectable terminal text pane
-    /// (used for full-width TTY mode as well as both Left TTY and Right HEX split panes).
+    /// Renders a clipped, mouse-selectable terminal text pane with optional automatic word wrap
+    /// (or horizontal scrolling when word wrap is off), used for full-width TTY mode as well as
+    /// synchronized Left TTY and Right HEX split panes.
     pub(super) fn render_terminal_text_pane(
         &mut self,
         pane: SelectionPane,
-        line_count: usize,
+        total_vrows: usize,
         show_cursor: bool,
         max_hscroll: f32,
         p: SerialPalette,
@@ -618,9 +619,14 @@ impl SerialWorkspace {
             SelectionPane::Tty => self.tty_pane_bounds.clone(),
             SelectionPane::Hex => self.hex_pane_bounds.clone(),
         };
-        let hscroll_px = match pane {
-            SelectionPane::Tty => self.term_tty_hscroll_px,
-            SelectionPane::Hex => self.term_hex_hscroll_px,
+        let word_wrap = self.config.word_wrap;
+        let hscroll_px = if word_wrap {
+            0.0
+        } else {
+            match pane {
+                SelectionPane::Tty => self.term_tty_hscroll_px,
+                SelectionPane::Hex => self.term_hex_hscroll_px,
+            }
         };
         let vscroll_px = self.term_vscroll_px;
         let view_h = f32::from(bounds_slot.get().size.height).max(280.0);
@@ -628,10 +634,10 @@ impl SerialWorkspace {
 
         let font_sz = self.term_font_size_px();
         let row_h = self.term_row_height_px();
-        let first_row = ((vscroll_px / row_h).floor() as usize).min(line_count - 1);
+        let first_vrow = ((vscroll_px / row_h).floor() as usize).min(total_vrows - 1);
         let visible_rows = (view_h / row_h).ceil() as usize + 2;
-        let end_row = (first_row + visible_rows).min(line_count);
-        let sub_offset_y = -(vscroll_px - first_row as f32 * row_h);
+        let end_vrow = (first_vrow + visible_rows).min(total_vrows);
+        let sub_offset_y = -(vscroll_px - first_vrow as f32 * row_h);
 
         let sel_range = self.terminal_selection.and_then(|s| {
             if s.pane == pane && !s.is_empty() {
@@ -657,50 +663,66 @@ impl SerialWorkspace {
         let active_hit_bg = p.warning.opacity(if p.is_dark { 0.62 } else { 0.68 });
 
         let mut rows_col = v_flex().w_full().pt(px(TERM_PAD_Y)).mt(px(sub_offset_y));
+        let line_count = self.terminal_screen.total_lines(true).max(1);
+        let (mut cur_line, mut cur_sub) = self.visual_row_to_logical(first_vrow);
 
-        for ix in first_row..end_row {
-            let line = match pane {
-                SelectionPane::Tty => self.terminal_screen.line_at(ix, show_cursor),
-                SelectionPane::Hex => self.terminal_screen.hex_line_at(ix),
-            };
+        // Cache per-logical-line materialization across wrapped sub-rows of the same line
+        struct CachedLogicalLine {
+            ix: usize,
+            span: usize,
+            line: String,
+            chars: Vec<char>,
+            origins: Vec<ByteOrigin>,
+            ranges: Vec<(usize, usize)>,
+            uniform_origin: Option<ByteOrigin>,
+            row_has_sel: bool,
+            row_has_hits: bool,
+            hit_start: usize,
+            hit_end: usize,
+        }
+        let mut cached: Option<CachedLogicalLine> = None;
 
-            let row_has_sel = sel_range.is_some_and(|(s, e)| ix >= s.row && ix <= e.row);
-
-            // O(log M) slice of search matches for row `ix` (matches are sorted by row)
-            let row_hits_slice: &[TerminalMatch] =
-                if self.show_search_bar && !self.search_matches.is_empty() {
-                    let start = self.search_matches.partition_point(|m| m.row < ix);
-                    let end = self.search_matches[start..].partition_point(|m| m.row == ix) + start;
-                    &self.search_matches[start..end]
-                } else {
-                    &[]
+        for vrow in first_vrow..end_vrow {
+            if cur_line >= line_count {
+                break;
+            }
+            if cached.as_ref().is_none_or(|c| c.ix != cur_line) {
+                let ix = cur_line;
+                let span = self.visual_row_span_for_line(ix);
+                let line = match pane {
+                    SelectionPane::Tty => self.terminal_screen.line_at(ix, show_cursor),
+                    SelectionPane::Hex => self.terminal_screen.hex_line_at(ix),
                 };
-            let row_has_hits = row_hits_slice.iter().any(|m| m.in_hex == in_hex);
-
-            // Fast zero-allocation single-div path when no selection/search hit lands on this row
-            // AND either RX/TX coloring is off or the entire line shares a single ByteOrigin.
-            let uniform_origin = if colorize {
-                self.terminal_screen
-                    .uniform_origin_at(ix, show_cursor, in_hex)
-            } else {
-                None
-            };
-
-            let row_content =
-                if !row_has_sel && !row_has_hits && (!colorize || uniform_origin.is_some()) {
-                    let fg = match uniform_origin {
-                        Some(ByteOrigin::Rx) => p.rx,
-                        Some(ByteOrigin::Tx) => p.tx,
-                        None => text_color,
+                let ranges = self.wrapped_char_ranges_for_line(pane, &line);
+                let row_has_sel = sel_range.is_some_and(|(s, e)| ix >= s.row && ix <= e.row);
+                let (hit_start, hit_end) =
+                    if self.show_search_bar && !self.search_matches.is_empty() {
+                        let s = self.search_matches.partition_point(|m| m.row < ix);
+                        let e = self.search_matches[s..].partition_point(|m| m.row == ix) + s;
+                        (s, e)
+                    } else {
+                        (0, 0)
                     };
-                    div()
-                        .whitespace_nowrap()
-                        .ml(px(-hscroll_px))
-                        .text_color(fg)
-                        .child(line)
-                        .into_any_element()
+                let row_has_hits = self.search_matches[hit_start..hit_end]
+                    .iter()
+                    .any(|m| m.in_hex == in_hex);
+                let uniform_origin = if colorize {
+                    self.terminal_screen
+                        .uniform_origin_at(ix, show_cursor, in_hex)
                 } else {
-                    let origins = if colorize {
+                    None
+                };
+                let need_chars = word_wrap
+                    || row_has_sel
+                    || row_has_hits
+                    || (colorize && uniform_origin.is_none());
+                let chars = if need_chars {
+                    line.chars().collect()
+                } else {
+                    Vec::new()
+                };
+                let origins =
+                    if colorize && (row_has_sel || row_has_hits || uniform_origin.is_none()) {
                         match pane {
                             SelectionPane::Tty => {
                                 self.terminal_screen.tty_char_origins(ix, show_cursor)
@@ -710,31 +732,73 @@ impl SerialWorkspace {
                     } else {
                         Vec::new()
                     };
-                    let chars: Vec<char> = line.chars().collect();
+                cached = Some(CachedLogicalLine {
+                    ix,
+                    span,
+                    line,
+                    chars,
+                    origins,
+                    ranges,
+                    uniform_origin,
+                    row_has_sel,
+                    row_has_hits,
+                    hit_start,
+                    hit_end,
+                });
+            }
+
+            let c = cached.as_ref().expect("logical line cached");
+            let ix = c.ix;
+            let seg = c.ranges.get(cur_sub).copied();
+
+            let row_content = if let Some((seg_lo, seg_hi)) = seg {
+                if !c.row_has_sel && !c.row_has_hits && (!colorize || c.uniform_origin.is_some()) {
+                    let fg = match c.uniform_origin {
+                        Some(ByteOrigin::Rx) => p.rx,
+                        Some(ByteOrigin::Tx) => p.tx,
+                        None => text_color,
+                    };
+                    let seg_text = if !word_wrap || (seg_lo == 0 && seg_hi >= c.chars.len()) {
+                        c.line.clone()
+                    } else {
+                        c.chars[seg_lo..seg_hi.min(c.chars.len())].iter().collect()
+                    };
+                    div()
+                        .whitespace_nowrap()
+                        .ml(px(-hscroll_px))
+                        .text_color(fg)
+                        .child(seg_text)
+                        .into_any_element()
+                } else {
+                    let row_hits_slice: &[TerminalMatch] =
+                        &self.search_matches[c.hit_start..c.hit_end];
+                    let char_len = c.chars.len();
                     let (sel_lo, sel_hi) = if let Some((s_pos, e_pos)) = sel_range
                         && ix >= s_pos.row
                         && ix <= e_pos.row
                     {
                         let lo = if ix == s_pos.row {
-                            s_pos.col.min(chars.len())
+                            s_pos.col.min(char_len)
                         } else {
                             0
                         };
                         let hi = if ix == e_pos.row {
-                            e_pos.col.min(chars.len())
+                            e_pos.col.min(char_len)
                         } else {
-                            chars.len()
+                            char_len
                         };
                         (lo, hi)
                     } else {
                         (0, 0)
                     };
 
-                    // Coalesce consecutive characters sharing identical (fg, bg) into minimal spans
+                    // Coalesce consecutive characters in [seg_lo..seg_hi] sharing identical (fg, bg)
+                    let hi_clamped = seg_hi.min(char_len);
                     let mut spans: Vec<(String, gpui::Hsla, Option<gpui::Hsla>)> = Vec::new();
-                    for (ci, &ch) in chars.iter().enumerate() {
+                    for ci in seg_lo..hi_clamped {
+                        let ch = c.chars[ci];
                         let fg = if colorize {
-                            match origins.get(ci).copied().unwrap_or(ByteOrigin::Rx) {
+                            match c.origins.get(ci).copied().unwrap_or(ByteOrigin::Rx) {
                                 ByteOrigin::Rx => p.rx,
                                 ByteOrigin::Tx => p.tx,
                             }
@@ -782,7 +846,11 @@ impl SerialWorkspace {
                         );
                     }
                     flex.into_any_element()
-                };
+                }
+            } else {
+                // Split-mode vertical alignment padding row when sibling pane wrapped further
+                div().into_any_element()
+            };
 
             rows_col = rows_col.child(
                 div()
@@ -792,7 +860,7 @@ impl SerialWorkspace {
                         } else {
                             "hex-line"
                         },
-                        ix,
+                        vrow,
                     ))
                     .w_full()
                     .h(px(row_h))
@@ -805,6 +873,13 @@ impl SerialWorkspace {
                     .overflow_hidden()
                     .child(row_content),
             );
+
+            let line_span = c.span;
+            cur_sub += 1;
+            if cur_sub >= line_span {
+                cur_line += 1;
+                cur_sub = 0;
+            }
         }
 
         let pane_id = match pane {

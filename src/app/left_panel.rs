@@ -830,7 +830,38 @@ impl SerialWorkspace {
                                             ),
                                     ),
                             )
-                            // Framed Log extra switch rows (Timestamps / Word Wrap)
+                            // Word Wrap switch row (applies to both Terminal and Framed Log modes)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(div().text_color(p.text_secondary).child(t.wrap()))
+                                    .child(
+                                        div().debug_selector(|| "tog-wrap".to_string()).child(
+                                            Switch::new("tog-wrap")
+                                                .small()
+                                                .checked(self.config.word_wrap)
+                                                .on_click(cx.listener(
+                                                    |this, checked: &bool, _, cx| {
+                                                        this.config.word_wrap = *checked;
+                                                        if *checked {
+                                                            this.term_tty_hscroll_px = 0.0;
+                                                            this.term_hex_hscroll_px = 0.0;
+                                                        }
+                                                        if this.term_stick_to_bottom {
+                                                            this.scroll_terminal_to_bottom();
+                                                        }
+                                                        this.display_dirty = true;
+                                                        this.rebuild_display_rows_if_needed();
+                                                        this.persist_config();
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        ),
+                                    ),
+                            )
+                            // Framed Log extra switch row (Timestamps)
                             .when(!is_terminal, |el| {
                                 el.child(
                                     h_flex()
@@ -853,35 +884,6 @@ impl SerialWorkspace {
                                                             |this, checked: &bool, _, cx| {
                                                                 this.config.show_timestamps =
                                                                     *checked;
-                                                                this.persist_config();
-                                                                cx.notify();
-                                                            },
-                                                        )),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .justify_between()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .text_color(p.text_secondary)
-                                                .child(t.wrap()),
-                                        )
-                                        .child(
-                                            div()
-                                                .debug_selector(|| "tog-wrap".to_string())
-                                                .child(
-                                                    Switch::new("tog-wrap")
-                                                        .small()
-                                                        .checked(self.config.word_wrap)
-                                                        .on_click(cx.listener(
-                                                            |this, checked: &bool, _, cx| {
-                                                                this.config.word_wrap = *checked;
-                                                                this.display_dirty = true;
-                                                                this.rebuild_display_rows_if_needed();
                                                                 this.persist_config();
                                                                 cx.notify();
                                                             },
