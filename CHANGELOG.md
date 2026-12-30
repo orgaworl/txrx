@@ -6,12 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 - **Multi-Tab Sessions**: Open and monitor multiple independent serial ports concurrently in a single window (`Cmd/Ctrl+Shift+T` to open, `Cmd/Ctrl+W` to close), with live per-tab connection & recording indicators.
 - **Live Streaming Disk Logging**: Continuous buffered log streaming to disk with automatic `64 MiB` file rotation (`Save ▾ -> Start Live Disk Log...` or `--log <PATH>`) for overnight burn-in captures.
 - **CLI Launch Arguments**: Connect directly from the terminal (`txrx /dev/cu.usbserial-10 -b 115200 --hex --log capture.log`, `--framed`, `--version`, `--help`).
+- **Terminal Word Wrap Toggle**: Added an always-visible `Word Wrap` switch in the left `Terminal & View` panel that automatically wraps overflowing TTY (including wide CJK glyphs) and byte-aligned HEX lines while preserving 1-to-1 vertical alignment in `TTY | HEX` split mode, unbroken drag-selection copy, and keyword search jumping.
 - **Global UI Scale (`80%`–`150%`)**: Added a UI scale option in `Settings -> Appearance` scaling GPUI root `rem` units, typography, controls, modals, and terminal text uniformly (with one-click percentage reset to `100%`).
-- **Streamlined Settings & Left Panel**: Moved the RX/TX color legend and switch directly into the left `Terminal & View` section and removed duplicate Local Echo / RX-TX switches from Settings.
 - **In-App Auto-Update**: Automatic startup & manual update checks against GitHub Releases (`Settings -> About` and `txrx -> Check for Updates...`), non-intrusive tab-bar update badge, native binary magic verification, one-click in-place self-update, and instant restart.
 - **Portable + Installer Releases**: Every release ships both portable executables and native installers across all three platforms (`macOS .dmg`, `Linux .deb`, `Windows Inno Setup -setup.exe`).
 - **Native Branding & Packaging**: Minimalist bidirectional TX/RX vector logo (`assets/logo.svg`), runtime macOS Dock/`Cmd+Tab` icon injection, macOS `.icns` + `.app`/`.dmg`, Windows `.ico` + version metadata embedded via `build.rs`, and Linux `.desktop` launcher.
@@ -19,7 +21,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Renamed project, crate, binary, and repository from `gpui-serial` to `txrx` with automatic config migration from legacy `gpui-serial/config.json`.
-- Simplified Release artifacts to direct native executables (`txrx-*.exe`, `txrx-*-linux-x86_64`, `txrx-*-macos-aarch64`) plus macOS `.dmg`.
+- Promoted the comfortable `1.2×` UI density to the new `100%` default scale with proportional `rems`-based controls and `1240×760` default window dimensions.
+- Unified left-panel `Terminal & View` and `Auto-Reconnect` rows into a consistent left-label + right-control layout and moved the RX/TX color legend and switch directly into the left panel.
+- Simplified Release artifacts to direct native executables plus native OS installers across macOS, Linux, and Windows.
+
+### Fixed
+- Prevented the bottom multi-line TX composer input from collapsing to `80px` width under GPUI/Taffy flex layout.
 
 ## [0.1.0] - 2026-12-27
 

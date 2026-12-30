@@ -93,7 +93,7 @@ jobs:
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp "target/release/${{ matrix.bin }}" "${APP_DIR}/Contents/MacOS/txrx"
             chmod +x "${APP_DIR}/Contents/MacOS/txrx"
-            sed "s|<string>0.1.0</string>|<string>${VER}</string>|g" assets/macos/Info.plist > "${APP_DIR}/Contents/Info.plist"
+            sed -E "s|<string>[0-9]+\.[0-9]+\.[0-9]+[^<]*</string>|<string>${VER}</string>|g" assets/macos/Info.plist > "${APP_DIR}/Contents/Info.plist"
             cp assets/icons/txrx.icns "${APP_DIR}/Contents/Resources/txrx.icns"
             codesign --force --deep --sign - "${APP_DIR}" || true
             ln -s /Applications "dist/dmg-stage/Applications"
