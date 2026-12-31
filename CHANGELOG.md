@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
+### Added
+- **Dedicated Bottom Status Bar**: Moved live connection state, UART frame summary, localized status/error messages, RX/TX byte & throughput meters, counter reset, active charset, and quick appearance controls into a clean bottom status bar, freeing the center viewport toolbar.
+- **Collapsible & Persistent Sidebars**: Toggle left Config and right Quick-Send sidebars via toolbar buttons, View menu, or `Cmd/Ctrl+\` & `Cmd/Ctrl+Shift+\`; dragged sidebar widths and window dimensions persist automatically across sessions.
+- **Terminal Ergonomics**: Added a draggable vertical scrollbar, floating **Jump to Latest (`↓`)** pill when scrolled up, concise guided offline empty state with one-click Open Port / Loopback actions, triple-click whole-line selection, case-sensitive (`Aa`) log search with `Cmd/Ctrl+G` navigation, and richer right-click context menu actions (**Copy as HEX**, **Load to Composer**, **Find Selection**).
+- **Multi-Tab Conventions**: Added double-click inline tab renaming, middle-click tab close, unread RX activity dots on background tabs, active tab accent underline, and keyboard tab switching (`Ctrl+Tab` / `Cmd+Shift+[ / ]`).
+- **Pro Quick-Send Presets**: Added preset filtering, duplicate, up/down reordering, click-payload-to-load into composer, JSON preset import/export, restore defaults, and status-bar **Undo** after deleting a preset.
+- **General Settings & Shortcut Conflict Detection**: Added a `Settings -> General` tab exposing **Clear Composer After Send**, **File Transfer Chunk Size** & **Chunk Delay**, and **Reset Panels & Widths**, plus live duplicate shortcut conflict badges in `Settings -> Shortcuts`.
+- **Comprehensive Hover Tooltips & Bilingual Status Messages**: Added localized tooltips (with shortcut hints) across toolbar/action buttons and localized runtime feedback notifications.
+
+### Changed
+- Balanced default three-column proportions (`244px` left / ~60% center / `258px` right) with unified `rems`-based UI chrome heights for consistent `80%`–`150%` scaling.
+- Upgraded manual composer with a responsive wrapping toolbar, live wire byte-count preview (`N B`), and inline payload validation error diagnostics.
+- Expanded native application menus (`Edit`, `Port`, `View`, `Help`) with sidebar toggles, search stepping, tab navigation, and `Cmd/Ctrl+/` Shortcuts access.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
