@@ -5,12 +5,13 @@ use crate::config::QuickCommand;
 use crate::protocol::{ChecksumAlgo, LineEnding, TxMode};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, prelude::*, px, rems,
+    Context, Corner, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::*, px, rems,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::Input;
-use gpui_component::{IconName, Sizable, h_flex, v_flex};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     pub(super) fn render_right_presets_column(
@@ -22,6 +23,8 @@ impl SerialWorkspace {
         let t = self.i18n();
         let editing_idx = self.editing_quick_idx;
         let count = self.config.quick_commands.len();
+        let ws = cx.entity().downgrade();
+        let filter_low = self.preset_filter_query.to_lowercase();
 
         let mut list = v_flex()
             .id("right-presets-scroll")
@@ -43,6 +46,13 @@ impl SerialWorkspace {
 
         for (idx, cmd) in self.config.quick_commands.iter().cloned().enumerate() {
             let is_editing = editing_idx == Some(idx);
+            if !is_editing
+                && !filter_low.is_empty()
+                && !cmd.name.to_lowercase().contains(&filter_low)
+                && !cmd.payload.to_lowercase().contains(&filter_low)
+            {
+                continue;
+            }
             let is_running = self.is_preset_timer_running(idx);
 
             if is_editing {
@@ -149,7 +159,38 @@ impl SerialWorkspace {
                             .justify_between()
                             .items_center()
                             .gap_1()
-                            .child(div().text_color(p.text_secondary).child(t.timer_loop()))
+                            .child(
+                                h_flex()
+                                    .gap_0p5()
+                                    .items_center()
+                                    .child(
+                                        Button::new(("qe-up", idx))
+                                            .xsmall()
+                                            .compact()
+                                            .ghost()
+                                            .disabled(idx == 0)
+                                            .icon(IconName::ChevronUp)
+                                            .tooltip(t.tip_move_up())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.move_preset(idx, -1, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("qe-down", idx))
+                                            .xsmall()
+                                            .compact()
+                                            .ghost()
+                                            .disabled(idx + 1 >= count)
+                                            .icon(IconName::ChevronDown)
+                                            .tooltip(t.tip_move_down())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.move_preset(idx, 1, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        div().text_color(p.text_secondary).child(t.timer_loop()),
+                                    ),
+                            )
                             .child(
                                 h_flex()
                                     .gap_1()
@@ -231,12 +272,24 @@ impl SerialWorkspace {
                             h_flex()
                                 .gap_0p5()
                                 .child(
+                                    Button::new(("preset-dup", idx))
+                                        .xsmall()
+                                        .compact()
+                                        .ghost()
+                                        .icon(IconName::Copy)
+                                        .tooltip(t.tip_duplicate_preset())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.duplicate_preset(idx, cx);
+                                        })),
+                                )
+                                .child(
                                     Button::new(("preset-edit", idx))
                                         .debug_selector(move || format!("preset-edit-{idx}"))
                                         .xsmall()
                                         .compact()
                                         .ghost()
                                         .icon(IconName::Settings)
+                                        .tooltip(t.tip_edit_preset())
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.toggle_quick_editor(idx, window, cx);
                                         })),
@@ -247,29 +300,42 @@ impl SerialWorkspace {
                                         .compact()
                                         .ghost()
                                         .icon(IconName::Delete)
+                                        .tooltip(t.tip_delete_preset())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.delete_preset(idx, cx);
                                         })),
                                 ),
                         ),
                 )
-                // Line 2: Monospace Payload Preview
-                .child(
+                // Line 2: Monospace Payload Preview (click to load into bottom composer)
+                .child({
+                    let cmd_for_load = cmd.clone();
                     div()
+                        .id(("preset-payload-load", idx))
                         .px_1p5()
                         .py_0p5()
                         .rounded(px(3.))
                         .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |s| s.border_color(p.border).bg(p.bg_hover))
+                        .cursor_pointer()
                         .font_family(platform_mono_font())
-                        .text_size(px(11.))
+                        .text_size(rems(0.68))
                         .text_color(p.text_secondary)
                         .truncate()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.load_quick_into_composer(&cmd_for_load, window, cx);
+                            this.tx_input.update(cx, |i, cx| i.focus(window, cx));
+                            this.set_status(this.i18n().status_loaded_composer(), false);
+                            cx.notify();
+                        }))
                         .child(if cmd.payload.is_empty() {
                             "<empty>".to_string()
                         } else {
                             cmd.payload.clone()
-                        }),
-                )
+                        })
+                })
                 // Line 3: [手动 | 定时] Mode Selector (calm soft active fill) + Action Button
                 .child(
                     h_flex()
@@ -366,44 +432,160 @@ impl SerialWorkspace {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .px_2p5()
+                    .gap_1()
+                    .px_2()
                     .h(rems(2.0))
                     .bg(p.bg_header)
                     .border_b_1()
                     .border_color(p.border)
                     .child(
                         div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(format!("{} ({count})", t.presets_title())),
                     )
                     .child(
-                        Button::new("btn-new-preset")
-                            .debug_selector(|| "btn-new-preset".to_string())
-                            .xsmall()
-                            .compact()
-                            .outline()
-                            .icon(IconName::Plus)
-                            .label(t.new_preset())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let next_num = this.config.quick_commands.len() + 1;
-                                this.config.quick_commands.push(QuickCommand {
-                                    name: format!("Preset {next_num}"),
-                                    payload: "AT".to_string(),
-                                    mode: TxMode::Ascii,
-                                    line_ending: LineEnding::CrLf,
-                                    checksum: ChecksumAlgo::None,
-                                    periodic: false,
-                                    interval_ms: 1000,
-                                });
-                                let idx = this.config.quick_commands.len() - 1;
-                                this.persist_config();
-                                this.load_editor_fields_for(idx, window, cx);
-                                cx.notify();
-                            })),
+                        h_flex()
+                            .gap_0p5()
+                            .items_center()
+                            .child(
+                                Button::new("btn-toggle-preset-search")
+                                    .debug_selector(|| "btn-toggle-preset-search".to_string())
+                                    .xsmall()
+                                    .compact()
+                                    .when(self.show_preset_search, |b| b.custom(soft))
+                                    .when(!self.show_preset_search, |b| b.ghost())
+                                    .icon(IconName::Search)
+                                    .tooltip(t.preset_search_placeholder())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.show_preset_search = !this.show_preset_search;
+                                        if this.show_preset_search {
+                                            this.preset_search_input
+                                                .update(cx, |i, cx| i.focus(window, cx));
+                                        } else {
+                                            this.preset_filter_query.clear();
+                                            this.preset_search_input
+                                                .update(cx, |i, cx| i.set_value("", window, cx));
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div().relative().child(
+                                    Button::new("btn-preset-more")
+                                        .debug_selector(|| "btn-preset-more".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .ghost()
+                                        .icon(IconName::Ellipsis)
+                                        .tooltip(t.tip_preset_more())
+                                        .dropdown_menu_with_anchor(Corner::TopRight, {
+                                            let imp_lbl = t.import_presets().to_string();
+                                            let exp_lbl = t.export_presets().to_string();
+                                            let rst_lbl = t.restore_default_presets().to_string();
+                                            move |menu, _, _| {
+                                                let ws_imp = ws.clone();
+                                                let ws_exp = ws.clone();
+                                                let ws_rst = ws.clone();
+                                                menu.min_w(px(180.))
+                                                    .item(
+                                                        PopupMenuItem::new(imp_lbl.clone())
+                                                            .on_click(move |_, _, app| {
+                                                                let _ = ws_imp.update(
+                                                                    app,
+                                                                    |this, cx| {
+                                                                        this.prompt_import_presets(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }),
+                                                    )
+                                                    .item(
+                                                        PopupMenuItem::new(exp_lbl.clone())
+                                                            .on_click(move |_, _, app| {
+                                                                let _ = ws_exp.update(
+                                                                    app,
+                                                                    |this, cx| {
+                                                                        this.prompt_export_presets(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }),
+                                                    )
+                                                    .separator()
+                                                    .item(
+                                                        PopupMenuItem::new(rst_lbl.clone())
+                                                            .on_click(move |_, _, app| {
+                                                                let _ = ws_rst.update(
+                                                                    app,
+                                                                    |this, cx| {
+                                                                        this.restore_default_presets(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }),
+                                                    )
+                                            }
+                                        }),
+                                ),
+                            )
+                            .child(
+                                Button::new("btn-new-preset")
+                                    .debug_selector(|| "btn-new-preset".to_string())
+                                    .xsmall()
+                                    .compact()
+                                    .outline()
+                                    .icon(IconName::Plus)
+                                    .label(t.new_preset())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let next_num = this.config.quick_commands.len() + 1;
+                                        this.config.quick_commands.push(QuickCommand {
+                                            name: format!("Preset {next_num}"),
+                                            payload: "AT".to_string(),
+                                            mode: TxMode::Ascii,
+                                            line_ending: LineEnding::CrLf,
+                                            checksum: ChecksumAlgo::None,
+                                            periodic: false,
+                                            interval_ms: 1000,
+                                        });
+                                        let idx = this.config.quick_commands.len() - 1;
+                                        this.persist_config();
+                                        this.load_editor_fields_for(idx, window, cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
+            // Optional compact filter input bar when user toggles search
+            .when(self.show_preset_search, |el| {
+                el.child(
+                    h_flex()
+                        .px_2()
+                        .py_1p5()
+                        .border_b_1()
+                        .border_color(p.border)
+                        .bg(p.bg_panel)
+                        .child(
+                            Input::new(&self.preset_search_input)
+                                .flex_1()
+                                .w_full()
+                                .xsmall()
+                                .cleanable(true)
+                                .prefix(
+                                    Icon::new(IconName::Search)
+                                        .xsmall()
+                                        .text_color(p.text_muted),
+                                ),
+                        ),
+                )
+            })
             // Scrollable Predefined Preset Cards (editing expands in place on the edited card!)
             .child(list)
     }

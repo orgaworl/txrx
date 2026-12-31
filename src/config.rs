@@ -440,6 +440,11 @@ pub struct WorkspaceConfig {
     pub terminal_font_size: u8,
     pub ui_scale_percent: u16,
     pub auto_check_updates: bool,
+    pub clear_input_after_send: bool,
+    pub show_left_panel: bool,
+    pub show_right_panel: bool,
+    pub left_panel_width: u16,
+    pub right_panel_width: u16,
     pub window_width: u32,
     pub window_height: u32,
     pub keybindings: KeybindingsConfig,
@@ -476,6 +481,11 @@ impl Default for WorkspaceConfig {
             terminal_font_size: 12,
             ui_scale_percent: 100,
             auto_check_updates: true,
+            clear_input_after_send: false,
+            show_left_panel: true,
+            show_right_panel: true,
+            left_panel_width: 244,
+            right_panel_width: 258,
             window_width: 1240,
             window_height: 760,
             keybindings: KeybindingsConfig::default(),
@@ -604,6 +614,8 @@ impl WorkspaceConfig {
         self.auto_scroll = true;
         self.terminal_font_size = self.terminal_font_size.clamp(10, 18);
         self.ui_scale_percent = self.ui_scale_percent.clamp(80, 150);
+        self.left_panel_width = self.left_panel_width.clamp(214, 380);
+        self.right_panel_width = self.right_panel_width.clamp(220, 420);
         self.window_width = self.window_width.clamp(900, 3840);
         self.window_height = self.window_height.clamp(580, 2160);
         self.keybindings.sanitize();

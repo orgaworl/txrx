@@ -1,6 +1,9 @@
 //! Column 1 (Left): Serial parameters, encoding, hardware modem lines, and terminal/view options.
 
-use super::{ConnectionState, SerialWorkspace};
+use super::{
+    ConnectionState, OpenSettings, RefreshPortList, SerialWorkspace, ToggleLanguage,
+    ToggleThemeMode,
+};
 use crate::config::{
     BAUD_RATE_PRESETS, DataBitsSetting, FlowControlSetting, ParitySetting, StopBitsSetting,
     WorkMode,
@@ -88,13 +91,17 @@ impl SerialWorkspace {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .px_2p5()
+                    .gap_1()
+                    .px_2()
                     .h(rems(2.0))
                     .bg(p.bg_header)
                     .border_b_1()
                     .border_color(p.border)
                     .child(
                         div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
@@ -110,6 +117,11 @@ impl SerialWorkspace {
                                     .compact()
                                     .ghost()
                                     .icon(IconName::Redo2)
+                                    .tooltip_with_action(
+                                        t.tip_refresh_ports(),
+                                        &RefreshPortList,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.refresh_ports(window, cx);
                                     })),
@@ -121,6 +133,11 @@ impl SerialWorkspace {
                                     .compact()
                                     .ghost()
                                     .icon(IconName::Settings2)
+                                    .tooltip_with_action(
+                                        t.tip_settings(),
+                                        &OpenSettings,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_settings(cx);
                                     })),
@@ -136,6 +153,11 @@ impl SerialWorkspace {
                                     } else {
                                         IconName::Moon
                                     })
+                                    .tooltip_with_action(
+                                        t.tip_toggle_theme(),
+                                        &ToggleThemeMode,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_theme(window, cx);
                                     })),
@@ -146,6 +168,11 @@ impl SerialWorkspace {
                                     .xsmall()
                                     .compact()
                                     .outline()
+                                    .tooltip_with_action(
+                                        t.tip_toggle_lang(),
+                                        &ToggleLanguage,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .label(self.config.lang.switch_label())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_language(window, cx);
@@ -491,7 +518,7 @@ impl SerialWorkspace {
                             ),
                     )
                     // 9. Full-width Open / Close Port Primary Button
-                    .child(open_btn)
+                    .child(div().pt_1().w_full().child(open_btn))
                     // 10. Modem Lines Section (DTR / RTS / BREAK + live CTS / DSR)
                     .child(
                         v_flex()
@@ -501,14 +528,16 @@ impl SerialWorkspace {
                             .border_color(p.border)
                             .child(
                                 div()
-                                    .text_color(p.text_secondary)
-                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_size(rems(0.68))
+                                    .text_color(p.text_muted)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(t.pins_section_title()),
                             )
                             .child(
                                 h_flex()
                                     .flex_wrap()
                                     .justify_between()
+                                    .items_center()
                                     .gap_1()
                                     .child(
                                         signal_pill("pin-dtr", "DTR", self.dtr_level, true, p)
@@ -545,6 +574,7 @@ impl SerialWorkspace {
                                             .compact()
                                             .outline()
                                             .disabled(!is_open)
+                                            .tooltip(t.tip_send_break())
                                             .label(t.send_break())
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.send_break_signal(cx);
@@ -562,8 +592,9 @@ impl SerialWorkspace {
                             .border_color(p.border)
                             .child(
                                 div()
-                                    .text_color(p.text_secondary)
-                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_size(rems(0.68))
+                                    .text_color(p.text_muted)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(t.view_section_title()),
                             )
                             // Mode Row: Label + [ 终端 | 分帧 ] segmented control

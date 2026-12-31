@@ -2,7 +2,7 @@
 
 use super::{SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TermPos, TerminalSelection};
 use crate::config::WorkMode;
-use crate::protocol::DisplayMode;
+use crate::protocol::{DisplayMode, encode_text_with_encoding, format_hex_upper};
 use crate::terminal::{visual_col_to_char_idx, wrap_hex_char_ranges, wrap_tty_char_ranges};
 use gpui::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
 
@@ -199,6 +199,12 @@ impl SerialWorkspace {
         }
     }
 
+    pub fn jump_terminal_to_bottom(&mut self, cx: &mut Context<Self>) {
+        self.term_stick_to_bottom = true;
+        self.term_vscroll_px = self.terminal_max_vscroll();
+        cx.notify();
+    }
+
     pub fn open_search_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_search_bar = true;
         self.recompute_search_matches();
@@ -241,18 +247,31 @@ impl SerialWorkspace {
                 self.config.display_mode,
                 DisplayMode::Hex | DisplayMode::Mixed
             );
-            self.search_matches = self.terminal_screen.find_matches(&q, show_tty, show_hex);
+            self.search_matches = self.terminal_screen.find_matches_with_case(
+                &q,
+                show_tty,
+                show_hex,
+                self.search_case_sensitive,
+            );
             if self.search_matches.is_empty() || self.search_cursor >= self.search_matches.len() {
                 self.search_cursor = 0;
             }
         } else {
             self.rebuild_display_rows_if_needed();
+            let case_sensitive = self.search_case_sensitive;
             let q_low = q.to_lowercase();
             self.framed_search_rows = self
                 .display_rows
                 .iter()
                 .enumerate()
-                .filter_map(|(ix, r)| r.text.to_lowercase().contains(&q_low).then_some(ix))
+                .filter_map(|(ix, r)| {
+                    let matched = if case_sensitive {
+                        r.text.contains(&q)
+                    } else {
+                        r.text.to_lowercase().contains(&q_low)
+                    };
+                    matched.then_some(ix)
+                })
                 .collect();
             if self.framed_search_rows.is_empty()
                 || self.search_cursor >= self.framed_search_rows.len()
@@ -390,11 +409,66 @@ impl SerialWorkspace {
     pub fn copy_terminal_selection_or_all(&mut self, cx: &mut Context<Self>) {
         if let Some(selected) = self.selected_terminal_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected));
-            self.set_status("Copied selection to clipboard.", false);
+            self.set_status(self.i18n().status_copied_selection(), false);
             cx.notify();
         } else {
             self.copy_all_logs(cx);
         }
+    }
+
+    pub fn copy_selection_as_hex(&mut self, cx: &mut Context<Self>) {
+        let Some(sel) = self.terminal_selection else {
+            return;
+        };
+        let Some(selected) = self.selected_terminal_text() else {
+            return;
+        };
+        let hex = if sel.pane == SelectionPane::Hex {
+            selected
+        } else {
+            match encode_text_with_encoding(&selected, self.config.encoding) {
+                Ok(bytes) => format_hex_upper(&bytes),
+                Err(_) => format_hex_upper(selected.as_bytes()),
+            }
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(hex));
+        self.set_status(self.i18n().status_copied_hex(), false);
+        cx.notify();
+    }
+
+    pub fn send_selection_to_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selected) = self.selected_terminal_text() else {
+            return;
+        };
+        self.set_tx_text(selected, window, cx);
+        self.tx_input.update(cx, |i, cx| i.focus(window, cx));
+        self.set_status(self.i18n().status_loaded_composer(), false);
+        cx.notify();
+    }
+
+    pub fn find_selected_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selected) = self.selected_terminal_text() else {
+            self.open_search_bar(window, cx);
+            return;
+        };
+        let first_line = selected
+            .lines()
+            .next()
+            .unwrap_or(&selected)
+            .trim()
+            .to_string();
+        self.show_search_bar = true;
+        self.search_query = first_line.clone();
+        self.search_cursor = 0;
+        self.search_input.update(cx, |i, cx| {
+            i.set_value(first_line, window, cx);
+            i.focus(window, cx);
+        });
+        self.recompute_search_matches();
+        if self.search_match_count() > 0 {
+            self.scroll_to_active_search_match();
+        }
+        cx.notify();
     }
 
     pub fn select_all_in_pane(&mut self, pane: SelectionPane, cx: &mut Context<Self>) {

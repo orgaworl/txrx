@@ -356,6 +356,153 @@ impl SerialWorkspace {
                         ),
                 )
                 .into_any_element()
+        } else if tab == SettingsTab::General {
+            let chunk_presets: [usize; 5] = [64, 128, 256, 512, 1024];
+            let delay_presets: [u64; 5] = [0, 2, 5, 10, 20];
+            let cur_chunk = self.config.file_chunk_size;
+            let cur_delay = self.config.file_chunk_delay_ms;
+
+            v_flex()
+                .id("settings-general-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_4()
+                .gap_3p5()
+                .text_xs()
+                // 1. Clear composer input after send
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(t.clear_after_send_label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(rems(0.66))
+                                        .text_color(p.text_muted)
+                                        .child(t.clear_after_send_desc()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "sw-clear-after-send".to_string())
+                                .child(
+                                    Switch::new("sw-clear-after-send")
+                                        .small()
+                                        .checked(self.config.clear_input_after_send)
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.config.clear_input_after_send = *checked;
+                                            this.persist_config();
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+                // 2. File Transfer Chunk Size
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .text_color(p.text_primary)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(t.file_chunk_size_label()),
+                        )
+                        .child(
+                            ButtonGroup::new("set-chunk-size")
+                                .xsmall()
+                                .compact()
+                                .children(chunk_presets.into_iter().enumerate().map(|(ix, sz)| {
+                                    let active = cur_chunk == sz;
+                                    Button::new(("chunk-sz", ix))
+                                        .label(format!("{sz} B"))
+                                        .when(active, |b| b.custom(soft))
+                                        .when(!active, |b| b.outline())
+                                }))
+                                .on_click(cx.listener(move |this, ixs: &Vec<usize>, _, cx| {
+                                    if let Some(&ix) = ixs.first()
+                                        && let Some(&sz) = chunk_presets.get(ix)
+                                    {
+                                        this.config.file_chunk_size = sz;
+                                        this.persist_config();
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                // 3. File Transfer Inter-Chunk Delay
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_color(p.text_primary)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(t.file_chunk_delay_label()),
+                        )
+                        .child(
+                            ButtonGroup::new("set-chunk-delay")
+                                .xsmall()
+                                .compact()
+                                .children(delay_presets.into_iter().enumerate().map(|(ix, ms)| {
+                                    let active = cur_delay == ms;
+                                    Button::new(("chunk-dl", ix))
+                                        .label(format!("{ms} ms"))
+                                        .when(active, |b| b.custom(soft))
+                                        .when(!active, |b| b.outline())
+                                }))
+                                .on_click(cx.listener(move |this, ixs: &Vec<usize>, _, cx| {
+                                    if let Some(&ix) = ixs.first()
+                                        && let Some(&ms) = delay_presets.get(ix)
+                                    {
+                                        this.config.file_chunk_delay_ms = ms;
+                                        this.persist_config();
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                // 4. Reset Workspace Layout
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .text_color(p.text_primary)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(t.reset_layout_label()),
+                        )
+                        .child(
+                            Button::new("btn-reset-layout")
+                                .debug_selector(|| "btn-reset-layout".to_string())
+                                .xsmall()
+                                .compact()
+                                .outline()
+                                .label(t.reset_layout_btn())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.reset_workspace_layout(cx);
+                                })),
+                        ),
+                )
+                .into_any_element()
         } else if tab == SettingsTab::About {
             let cfg_path = WorkspaceConfig::default_path()
                 .map(|p| p.display().to_string())
@@ -690,8 +837,16 @@ impl SerialWorkspace {
                         ),
                 );
 
+            let normalized_specs: Vec<String> = ShortcutSlot::ALL
+                .into_iter()
+                .map(|s| normalize_binding_spec(s.get(&kb)))
+                .collect();
+
             for (slot_ix, slot) in ShortcutSlot::ALL.into_iter().enumerate() {
                 let is_rec = recording == Some(slot);
+                let norm = &normalized_specs[slot_ix];
+                let has_conflict =
+                    !norm.is_empty() && normalized_specs.iter().filter(|s| *s == norm).count() > 1;
                 let display = if is_rec {
                     t.press_keys_prompt().to_string()
                 } else {
@@ -709,7 +864,23 @@ impl SerialWorkspace {
                         .bg(if is_rec { p.bg_selected } else { p.bg_app })
                         .border_b_1()
                         .border_color(p.border.opacity(0.6))
-                        .child(div().text_color(p.text_primary).child(slot.label(t)))
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .child(div().text_color(p.text_primary).child(slot.label(t)))
+                                .when(has_conflict, |el| {
+                                    el.child(
+                                        div()
+                                            .px_1()
+                                            .rounded(px(3.))
+                                            .bg(p.warning.opacity(0.18))
+                                            .text_size(rems(0.62))
+                                            .text_color(p.warning)
+                                            .child(t.shortcut_conflict()),
+                                    )
+                                }),
+                        )
                         .child(
                             Button::new(("kb-btn", slot_ix))
                                 .debug_selector(move || format!("kb-btn-{slot_id}"))
@@ -755,8 +926,8 @@ impl SerialWorkspace {
                 v_flex()
                     .id("settings-overlay")
                     .debug_selector(|| "settings-overlay".to_string())
-                    .w(rems(32.5))
-                    .max_h(rems(29.5))
+                    .w(rems(35.0))
+                    .max_h(rems(30.0))
                     .rounded(px(8.))
                     .bg(p.bg_app)
                     .border_1()
@@ -813,6 +984,19 @@ impl SerialWorkspace {
                                                     }),
                                             )
                                             .child(
+                                                Button::new("tab-general")
+                                                    .debug_selector(|| {
+                                                        "tab-settings-general".to_string()
+                                                    })
+                                                    .label(t.settings_tab_general())
+                                                    .when(tab == SettingsTab::General, |b| {
+                                                        b.custom(soft)
+                                                    })
+                                                    .when(tab != SettingsTab::General, |b| {
+                                                        b.outline()
+                                                    }),
+                                            )
+                                            .child(
                                                 Button::new("tab-shortcuts")
                                                     .debug_selector(|| {
                                                         "tab-settings-shortcuts".to_string()
@@ -842,8 +1026,9 @@ impl SerialWorkspace {
                                                 |this, ixs: &Vec<usize>, _, cx| {
                                                     if let Some(&ix) = ixs.first() {
                                                         this.settings_tab = match ix {
-                                                            1 => SettingsTab::Shortcuts,
-                                                            2 => SettingsTab::About,
+                                                            1 => SettingsTab::General,
+                                                            2 => SettingsTab::Shortcuts,
+                                                            3 => SettingsTab::About,
                                                             _ => SettingsTab::Appearance,
                                                         };
                                                         this.recording_shortcut = None;

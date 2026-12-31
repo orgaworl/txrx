@@ -10,8 +10,9 @@ use gpui::{
 use gpui_component::Root;
 use txrx::app::{
     AddComposerToPresets, CheckUpdates, ClearTerminal, CloseTab, ExportTextLog, FocusFilterInput,
-    NewTab, OpenSettings, QuitApp, RefreshPortList, SwitchWorkMode, TabWorkbench, ToggleConnection,
-    ToggleLanguage, ToggleLiveLog, ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset,
+    NewTab, NextTab, OpenSettings, OpenShortcuts, PrevTab, QuitApp, RefreshPortList, SearchNext,
+    SearchPrev, SwitchWorkMode, TabWorkbench, ToggleConnection, ToggleLanguage, ToggleLeftPanel,
+    ToggleLiveLog, ToggleRightPanel, ToggleThemeMode, ZoomIn, ZoomOut, ZoomReset,
     bind_workspace_keys,
 };
 use txrx::cli::CliOptions;
@@ -58,13 +59,19 @@ fn main() {
                 },
                 Menu {
                     name: "Edit".into(),
-                    items: vec![MenuItem::action("Find in Log...", FocusFilterInput)],
+                    items: vec![
+                        MenuItem::action("Find in Log...", FocusFilterInput),
+                        MenuItem::action("Find Next", SearchNext),
+                        MenuItem::action("Find Previous", SearchPrev),
+                    ],
                 },
                 Menu {
                     name: "Port".into(),
                     items: vec![
                         MenuItem::action("New Tab", NewTab),
                         MenuItem::action("Close Tab", CloseTab),
+                        MenuItem::action("Next Tab", NextTab),
+                        MenuItem::action("Previous Tab", PrevTab),
                         MenuItem::separator(),
                         MenuItem::action("Open / Close Port", ToggleConnection),
                         MenuItem::action("Refresh Ports", RefreshPortList),
@@ -77,6 +84,9 @@ fn main() {
                 Menu {
                     name: "View".into(),
                     items: vec![
+                        MenuItem::action("Toggle Left Config Sidebar", ToggleLeftPanel),
+                        MenuItem::action("Toggle Right Quick-Send Sidebar", ToggleRightPanel),
+                        MenuItem::separator(),
                         MenuItem::action("Zoom In", ZoomIn),
                         MenuItem::action("Zoom Out", ZoomOut),
                         MenuItem::action("Reset Font Size", ZoomReset),
@@ -86,6 +96,13 @@ fn main() {
                         MenuItem::action("Switch Chinese / English", ToggleLanguage),
                         MenuItem::separator(),
                         MenuItem::action("Clear", ClearTerminal),
+                    ],
+                },
+                Menu {
+                    name: "Help".into(),
+                    items: vec![
+                        MenuItem::action("Keyboard Shortcuts...", OpenShortcuts),
+                        MenuItem::action("Check for Updates...", CheckUpdates),
                     ],
                 },
             ]);

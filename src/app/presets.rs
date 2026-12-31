@@ -1,10 +1,11 @@
 //! Manual composer transmission, TX history recall, periodic auto-send, and quick-send preset execution.
 
 use super::SerialWorkspace;
-use crate::config::QuickCommand;
+use crate::config::{QuickCommand, default_quick_commands};
 use crate::protocol::{LineEnding, TxMode, build_tx_payload_encoded};
 use crate::serial::IoCommand;
-use gpui::{Context, Window};
+use gpui::{AppContext, Context, PathPromptOptions, Window};
+use std::path::PathBuf;
 use std::time::Duration;
 
 impl SerialWorkspace {
@@ -13,13 +14,13 @@ impl SerialWorkspace {
         if raw.is_empty()
             && (self.config.tx_mode == TxMode::Hex || self.config.line_ending == LineEnding::None)
         {
-            self.set_status("Empty payload.", true);
+            self.set_status(self.i18n().status_empty_payload(), true);
             cx.notify();
             return;
         }
 
         if !self.connection.is_open() {
-            self.set_status("Port closed.", true);
+            self.set_status(self.i18n().status_port_closed(), true);
             cx.notify();
             return;
         }
@@ -44,10 +45,15 @@ impl SerialWorkspace {
                     }
                     self.history_cursor = None;
                     self.tx_invalid = false;
+                    self.tx_error_message = None;
+                    if !self.periodic_active && self.config.clear_input_after_send {
+                        self.pending_clear_tx = true;
+                    }
                 }
             }
             Err(err) => {
                 self.tx_invalid = true;
+                self.tx_error_message = Some(err.to_string());
                 self.set_status(format!("{err}"), true);
             }
         }
@@ -250,7 +256,9 @@ impl SerialWorkspace {
             .collect();
         self.active_preset_timers.clear();
 
-        self.config.quick_commands.remove(idx);
+        let removed = self.config.quick_commands.remove(idx);
+        let removed_name = removed.name.clone();
+        self.last_deleted_preset = Some((idx, removed));
         self.editing_quick_idx = match self.editing_quick_idx {
             Some(cur) if cur == idx => None,
             Some(cur) if cur > idx => Some(cur - 1),
@@ -261,7 +269,181 @@ impl SerialWorkspace {
         for new_ix in running_shifted {
             self.start_preset_timer(new_ix, cx);
         }
+        self.set_status(
+            format!("{} '{removed_name}'", self.i18n().preset_deleted()),
+            false,
+        );
         cx.notify();
+    }
+
+    pub fn undo_delete_preset(&mut self, cx: &mut Context<Self>) {
+        let Some((idx, cmd)) = self.last_deleted_preset.take() else {
+            return;
+        };
+        let insert_at = idx.min(self.config.quick_commands.len());
+        let running_shifted: Vec<usize> = self
+            .active_preset_timers
+            .keys()
+            .copied()
+            .map(|k| if k >= insert_at { k + 1 } else { k })
+            .collect();
+        self.active_preset_timers.clear();
+
+        self.config.quick_commands.insert(insert_at, cmd);
+        if let Some(cur) = self.editing_quick_idx
+            && cur >= insert_at
+        {
+            self.editing_quick_idx = Some(cur + 1);
+        }
+        self.persist_config();
+        for new_ix in running_shifted {
+            self.start_preset_timer(new_ix, cx);
+        }
+        self.set_status(self.i18n().preset_restored(), false);
+        cx.notify();
+    }
+
+    pub fn duplicate_preset(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(mut copy) = self.config.quick_commands.get(idx).cloned() else {
+            return;
+        };
+        copy.name = format!("{} (2)", copy.name);
+        let insert_at = idx + 1;
+        let running_shifted: Vec<usize> = self
+            .active_preset_timers
+            .keys()
+            .copied()
+            .map(|k| if k >= insert_at { k + 1 } else { k })
+            .collect();
+        self.active_preset_timers.clear();
+
+        self.config.quick_commands.insert(insert_at, copy);
+        if let Some(cur) = self.editing_quick_idx
+            && cur >= insert_at
+        {
+            self.editing_quick_idx = Some(cur + 1);
+        }
+        self.persist_config();
+        for new_ix in running_shifted {
+            self.start_preset_timer(new_ix, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn move_preset(&mut self, idx: usize, delta: isize, cx: &mut Context<Self>) {
+        let len = self.config.quick_commands.len();
+        if idx >= len {
+            return;
+        }
+        let target = idx as isize + delta;
+        if target < 0 || target >= len as isize {
+            return;
+        }
+        let target = target as usize;
+        let running_remapped: Vec<usize> = self
+            .active_preset_timers
+            .keys()
+            .copied()
+            .map(|k| {
+                if k == idx {
+                    target
+                } else if k == target {
+                    idx
+                } else {
+                    k
+                }
+            })
+            .collect();
+        self.active_preset_timers.clear();
+        self.config.quick_commands.swap(idx, target);
+        self.editing_quick_idx = match self.editing_quick_idx {
+            Some(cur) if cur == idx => Some(target),
+            Some(cur) if cur == target => Some(idx),
+            other => other,
+        };
+        self.persist_config();
+        for new_ix in running_remapped {
+            self.start_preset_timer(new_ix, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn restore_default_presets(&mut self, cx: &mut Context<Self>) {
+        self.stop_all_preset_timers();
+        self.editing_quick_idx = None;
+        self.last_deleted_preset = None;
+        self.config.quick_commands = default_quick_commands();
+        self.persist_config();
+        self.set_status(self.i18n().restore_default_presets(), false);
+        cx.notify();
+    }
+
+    pub fn prompt_export_presets(&mut self, cx: &mut Context<Self>) {
+        let Ok(json) = serde_json::to_string_pretty(&self.config.quick_commands) else {
+            return;
+        };
+        let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let rx = cx.prompt_for_new_path(&dir, Some("txrx-presets.json"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(dest))) = rx.await else {
+                return;
+            };
+            let dest_clone = dest.clone();
+            let res = cx
+                .background_spawn(async move { std::fs::write(&dest_clone, json.as_bytes()) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                match res {
+                    Ok(()) => {
+                        ws.set_status(format!("Exported presets -> {}", dest.display()), false)
+                    }
+                    Err(err) => ws.set_status(format!("Export failed: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn prompt_import_presets(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import Presets (.json)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let parsed = cx
+                .background_spawn(async move {
+                    let raw = std::fs::read_to_string(&path)?;
+                    let mut cmds: Vec<QuickCommand> = serde_json::from_str(&raw)
+                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+                    for c in &mut cmds {
+                        c.interval_ms = c.interval_ms.clamp(10, 3_600_000);
+                    }
+                    Ok::<Vec<QuickCommand>, std::io::Error>(cmds)
+                })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                match parsed {
+                    Ok(cmds) => {
+                        let count = cmds.len();
+                        ws.config.quick_commands.extend(cmds);
+                        ws.persist_config();
+                        ws.set_status(format!("Imported {count} presets."), false);
+                    }
+                    Err(err) => ws.set_status(format!("Import failed: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn load_quick_into_composer(

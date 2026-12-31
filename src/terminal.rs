@@ -454,11 +454,26 @@ impl TerminalScreen {
         include_tty: bool,
         include_hex: bool,
     ) -> Vec<TerminalMatch> {
+        self.find_matches_with_case(query, include_tty, include_hex, false)
+    }
+
+    /// Substring search across terminal lines with configurable case sensitivity.
+    pub fn find_matches_with_case(
+        &self,
+        query: &str,
+        include_tty: bool,
+        include_hex: bool,
+        case_sensitive: bool,
+    ) -> Vec<TerminalMatch> {
         let q = query.trim();
         if q.is_empty() {
             return Vec::new();
         }
-        let q_chars: Vec<char> = q.to_lowercase().chars().collect();
+        let q_chars: Vec<char> = if case_sensitive {
+            q.chars().collect()
+        } else {
+            q.to_lowercase().chars().collect()
+        };
         let q_len = q_chars.len();
         if q_len == 0 {
             return Vec::new();
@@ -470,11 +485,11 @@ impl TerminalScreen {
         for row in 0..total {
             if include_tty {
                 let line = self.line_at(row, false);
-                find_char_matches_in_line(&line, &q_chars, row, false, &mut hits);
+                find_char_matches_in_line(&line, &q_chars, row, false, case_sensitive, &mut hits);
             }
             if include_hex {
                 let hex = self.hex_line_at(row);
-                find_char_matches_in_line(&hex, &q_chars, row, true, &mut hits);
+                find_char_matches_in_line(&hex, &q_chars, row, true, case_sensitive, &mut hits);
             }
         }
         hits
@@ -666,15 +681,20 @@ impl TerminalScreen {
     }
 }
 
-/// Finds all non-overlapping case-insensitive char-index occurrences of `needle` inside `line`.
+/// Finds all non-overlapping char-index occurrences of `needle` inside `line`.
 fn find_char_matches_in_line(
     line: &str,
     needle: &[char],
     row: usize,
     in_hex: bool,
+    case_sensitive: bool,
     out: &mut Vec<TerminalMatch>,
 ) {
-    let hay: Vec<char> = line.to_lowercase().chars().collect();
+    let hay: Vec<char> = if case_sensitive {
+        line.chars().collect()
+    } else {
+        line.to_lowercase().chars().collect()
+    };
     let n = needle.len();
     if n == 0 || hay.len() < n {
         return;

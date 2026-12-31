@@ -30,11 +30,11 @@ pub use keybindings::*;
 pub use tabs::TabWorkbench;
 pub use terminal_capture::*;
 
-use crate::config::{ThemeMode, WorkMode, WorkspaceConfig};
+use crate::config::{QuickCommand, ThemeMode, WorkMode, WorkspaceConfig};
 use crate::framing::{FrameAccumulator, LogBuffer, LogEntry};
 use crate::i18n::I18n;
 use crate::logger::SessionLogger;
-use crate::protocol::LineEnding;
+use crate::protocol::{LineEnding, format_rate};
 use crate::serial::{
     ModemLines, PortInfoEntry, SerialSession, VIRTUAL_LOOPBACK_PORT, discover_ports,
 };
@@ -48,10 +48,12 @@ use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
     Styled, Subscription, Task, TextRun, UniformListScrollHandle, Window, div, font, prelude::*,
-    px,
+    px, rems,
 };
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
+use gpui_component::{IconName, Sizable, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -140,6 +142,14 @@ struct HScrollDrag {
     max_scroll: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct VScrollDrag {
+    start_mouse_y: f32,
+    start_scroll_y: f32,
+    track_height: f32,
+    max_scroll: f32,
+}
+
 pub struct SerialWorkspace {
     pub focus_handle: FocusHandle,
     pub config: WorkspaceConfig,
@@ -182,14 +192,26 @@ pub struct SerialWorkspace {
     pub terminal_selecting: bool,
     pub term_context_menu: Option<TerminalContextMenu>,
     term_hscroll_drag: Option<HScrollDrag>,
+    term_vscroll_drag: Option<VScrollDrag>,
     pending_focus_terminal: bool,
+    pub(super) pending_clear_tx: bool,
 
     // Keyword Search Bar state (works across Terminal TTY/HEX and Framed Log)
     pub show_search_bar: bool,
+    pub search_case_sensitive: bool,
     pub search_query: String,
     pub search_matches: Vec<TerminalMatch>,
     pub framed_search_rows: Vec<usize>,
     pub search_cursor: usize,
+
+    // Presets filter & undo stack + tab metadata
+    pub show_preset_search: bool,
+    pub preset_filter_query: String,
+    pub last_deleted_preset: Option<(usize, QuickCommand)>,
+    pub custom_tab_name: Option<String>,
+    pub rx_event_seq: u64,
+    window_size_dirty: bool,
+    last_window_resize_at: Option<Instant>,
 
     // Live throughput meters
     last_rate_sample: Instant,
@@ -203,6 +225,7 @@ pub struct SerialWorkspace {
     pub status_is_error: bool,
     pub baud_invalid: bool,
     pub tx_invalid: bool,
+    pub tx_error_message: Option<String>,
     pub periodic_invalid: bool,
     pub quick_interval_invalid: bool,
     pub periodic_active: bool,
@@ -227,6 +250,7 @@ pub struct SerialWorkspace {
     pub quick_name_input: Entity<InputState>,
     pub quick_payload_input: Entity<InputState>,
     pub quick_interval_input: Entity<InputState>,
+    pub preset_search_input: Entity<InputState>,
 
     // Active handles & tasks
     session: Option<SerialSession>,
@@ -237,6 +261,7 @@ pub struct SerialWorkspace {
     active_preset_timers: BTreeMap<usize, Task<()>>,
     _reconnect_task: Option<Task<()>>,
     _update_task: Option<Task<()>>,
+    _columns_resize_sub: Subscription,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -333,13 +358,18 @@ impl SerialWorkspace {
                 .placeholder("ms")
                 .default_value("1000")
         });
+        let preset_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t.preset_search_placeholder())
+                .clean_on_escape()
+        });
         let terminal_capture = cx.new(|cx| TerminalInputCapture::new(window, cx));
         let columns_resize_state = cx.new(|_| ResizableState::default());
         let tty_hex_resize_state = cx.new(|_| ResizableState::default());
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&terminal_capture, |_, _, cx| cx.notify()));
-        subscriptions.push(cx.observe(&columns_resize_state, |_, _, cx| cx.notify()));
+        let columns_resize_sub = cx.observe(&columns_resize_state, |_, _, cx| cx.notify());
         subscriptions.push(cx.observe(&tty_hex_resize_state, |_, _, cx| cx.notify()));
         // React live when macOS/Windows/Linux switches between Light and Dark appearance
         subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
@@ -500,6 +530,16 @@ impl SerialWorkspace {
         ));
 
         subscriptions.push(cx.subscribe(
+            &preset_search_input,
+            |this, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    this.preset_filter_query = state.read(cx).value().trim().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe(
             &terminal_capture,
             |this, _, ev: &TerminalInputEvent, cx| match ev {
                 TerminalInputEvent::SendText(txt) => {
@@ -596,12 +636,22 @@ impl SerialWorkspace {
             terminal_selecting: false,
             term_context_menu: None,
             term_hscroll_drag: None,
+            term_vscroll_drag: None,
             pending_focus_terminal: false,
+            pending_clear_tx: false,
             show_search_bar: false,
+            search_case_sensitive: false,
             search_query: String::new(),
             search_matches: Vec::new(),
             framed_search_rows: Vec::new(),
             search_cursor: 0,
+            show_preset_search: false,
+            preset_filter_query: String::new(),
+            last_deleted_preset: None,
+            custom_tab_name: None,
+            rx_event_seq: 0,
+            window_size_dirty: false,
+            last_window_resize_at: None,
             last_rate_sample: Instant::now(),
             last_rx_bytes_sample: 0,
             last_tx_bytes_sample: 0,
@@ -611,6 +661,7 @@ impl SerialWorkspace {
             status_is_error: false,
             baud_invalid: false,
             tx_invalid: false,
+            tx_error_message: None,
             periodic_invalid: false,
             quick_interval_invalid: false,
             periodic_active: false,
@@ -633,6 +684,7 @@ impl SerialWorkspace {
             quick_name_input,
             quick_payload_input,
             quick_interval_input,
+            preset_search_input,
             session: None,
             live_logger: None,
             _io_task: None,
@@ -641,6 +693,7 @@ impl SerialWorkspace {
             active_preset_timers: BTreeMap::new(),
             _reconnect_task: None,
             _update_task: update_task,
+            _columns_resize_sub: columns_resize_sub,
             _subscriptions: subscriptions,
         }
     }
@@ -676,13 +729,15 @@ impl Render for SerialWorkspace {
             }
         }
 
-        // Remember window dimensions lazily when user resizes the window
+        // Remember window dimensions lazily when user resizes the window (debounced persist in ticker)
         let vp = window.viewport_size();
-        let vp_w = (f32::from(vp.width).round() as u32).clamp(820, 3840);
-        let vp_h = (f32::from(vp.height).round() as u32).clamp(480, 2160);
+        let vp_w = (f32::from(vp.width).round() as u32).clamp(900, 3840);
+        let vp_h = (f32::from(vp.height).round() as u32).clamp(580, 2160);
         if self.config.window_width != vp_w || self.config.window_height != vp_h {
             self.config.window_width = vp_w;
             self.config.window_height = vp_h;
+            self.window_size_dirty = true;
+            self.last_window_resize_at = Some(Instant::now());
         }
 
         if self.pending_focus_terminal {
@@ -691,11 +746,28 @@ impl Render for SerialWorkspace {
             window.focus(&handle);
             self.terminal_capture.update(cx, |_, cx| cx.notify());
         }
+        if self.pending_clear_tx {
+            self.pending_clear_tx = false;
+            self.set_tx_text("", window, cx);
+        }
 
         let p = SerialPalette::from_cx(cx, self.config.palette);
-        let left_col = self.render_left_config_column(cx);
+        let show_left = self.config.show_left_panel;
+        let show_right = self.config.show_right_panel;
+        let left_w = self.config.left_panel_width.clamp(214, 380) as f32;
+        let right_w = self.config.right_panel_width.clamp(220, 420) as f32;
+        let left_col = if show_left {
+            Some(self.render_left_config_column(cx))
+        } else {
+            None
+        };
         let center_col = self.render_center_column(window, cx);
-        let right_col = self.render_right_presets_column(cx);
+        let right_col = if show_right {
+            Some(self.render_right_presets_column(cx))
+        } else {
+            None
+        };
+        let status_bar = self.render_bottom_status_bar(cx);
         let settings_modal = if self.show_settings {
             Some(self.render_settings_modal(cx))
         } else {
@@ -705,7 +777,70 @@ impl Render for SerialWorkspace {
             .term_context_menu
             .map(|menu| self.render_terminal_context_menu(menu, window, cx));
 
-        div()
+        let ws_resize = cx.entity().downgrade();
+        let mut cols = h_resizable("workspace-columns")
+            .with_state(&self.columns_resize_state)
+            .on_resize(move |state, _, app| {
+                let sizes = state.read(app).sizes().clone();
+                let _ = ws_resize.update(app, |this, _| {
+                    let mut changed = false;
+                    match (this.config.show_left_panel, this.config.show_right_panel) {
+                        (true, true) if sizes.len() == 3 => {
+                            let lw = (f32::from(sizes[0]).round() as u16).clamp(214, 380);
+                            let rw = (f32::from(sizes[2]).round() as u16).clamp(220, 420);
+                            if this.config.left_panel_width != lw {
+                                this.config.left_panel_width = lw;
+                                changed = true;
+                            }
+                            if this.config.right_panel_width != rw {
+                                this.config.right_panel_width = rw;
+                                changed = true;
+                            }
+                        }
+                        (true, false) if sizes.len() == 2 => {
+                            let lw = (f32::from(sizes[0]).round() as u16).clamp(214, 380);
+                            if this.config.left_panel_width != lw {
+                                this.config.left_panel_width = lw;
+                                changed = true;
+                            }
+                        }
+                        (false, true) if sizes.len() == 2 => {
+                            let rw = (f32::from(sizes[1]).round() as u16).clamp(220, 420);
+                            if this.config.right_panel_width != rw {
+                                this.config.right_panel_width = rw;
+                                changed = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                    if changed {
+                        this.persist_config();
+                    }
+                });
+            });
+        if let Some(left) = left_col {
+            cols = cols.child(
+                resizable_panel()
+                    .size(px(left_w))
+                    .size_range(px(214.)..px(380.))
+                    .child(left),
+            );
+        }
+        cols = cols.child(
+            resizable_panel()
+                .size_range(px(320.)..Pixels::MAX)
+                .child(center_col),
+        );
+        if let Some(right) = right_col {
+            cols = cols.child(
+                resizable_panel()
+                    .size(px(right_w))
+                    .size_range(px(220.)..px(420.))
+                    .child(right),
+            );
+        }
+
+        v_flex()
             .id("serial-workspace-root")
             .key_context(if self.recording_shortcut.is_some() {
                 "ShortcutRecorder"
@@ -714,13 +849,21 @@ impl Render for SerialWorkspace {
             })
             .track_focus(&self.focus_handle)
             .relative()
-            .flex()
-            .flex_row()
             .size_full()
             .bg(p.bg_app)
             .text_color(p.text_primary)
-            // Global mouse drag tracking for terminal character selection & horizontal scrollbar drag
+            // Global mouse drag tracking for terminal character selection & horizontal/vertical scrollbar drag
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if let Some(drag) = this.term_vscroll_drag {
+                    let delta_mouse = f32::from(ev.position.y) - drag.start_mouse_y;
+                    let ratio = delta_mouse / drag.track_height.max(1.0);
+                    let next =
+                        (drag.start_scroll_y + ratio * drag.max_scroll).clamp(0.0, drag.max_scroll);
+                    this.term_vscroll_px = next;
+                    this.term_stick_to_bottom = next >= drag.max_scroll - 4.0;
+                    cx.notify();
+                    return;
+                }
                 if let Some(drag) = this.term_hscroll_drag {
                     let delta_mouse = f32::from(ev.position.x) - drag.start_mouse_x;
                     let ratio = delta_mouse / drag.track_width.max(1.0);
@@ -748,6 +891,10 @@ impl Render for SerialWorkspace {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     let mut changed = false;
+                    if this.term_vscroll_drag.is_some() {
+                        this.term_vscroll_drag = None;
+                        changed = true;
+                    }
                     if this.term_hscroll_drag.is_some() {
                         this.term_hscroll_drag = None;
                         changed = true;
@@ -766,7 +913,7 @@ impl Render for SerialWorkspace {
                     }
                 }),
             )
-            // Intercept keystrokes when Settings modal or Context Menu is open
+            // Intercept keystrokes when Settings modal, Inline Preset Editor, or Context Menu is open
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if this.term_context_menu.is_some()
                     && ev.keystroke.key == "escape"
@@ -779,6 +926,15 @@ impl Render for SerialWorkspace {
                     return;
                 }
                 if !this.show_settings {
+                    if this.editing_quick_idx.is_some()
+                        && ev.keystroke.key == "escape"
+                        && !ev.keystroke.modifiers.modified()
+                    {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        this.editing_quick_idx = None;
+                        cx.notify();
+                    }
                     return;
                 }
                 if let Some(slot) = this.recording_shortcut {
@@ -818,6 +974,16 @@ impl Render for SerialWorkspace {
             .on_action(cx.listener(|this, _: &FocusFilterInput, window, cx| {
                 this.open_search_bar(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &SearchNext, _, cx| {
+                if this.show_search_bar {
+                    this.step_search_match(true, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SearchPrev, _, cx| {
+                if this.show_search_bar {
+                    this.step_search_match(false, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &FocusTxInput, window, cx| {
                 this.tx_input.update(cx, |i, cx| i.focus(window, cx));
             }))
@@ -843,6 +1009,18 @@ impl Render for SerialWorkspace {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.toggle_settings(cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenShortcuts, _, cx| {
+                this.show_settings = true;
+                this.settings_tab = SettingsTab::Shortcuts;
+                this.recording_shortcut = None;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleLeftPanel, _, cx| {
+                this.toggle_left_panel(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleRightPanel, _, cx| {
+                this.toggle_right_panel(cx);
+            }))
             .on_action(cx.listener(|this, _: &CheckUpdates, _, cx| {
                 this.show_settings = true;
                 this.settings_tab = SettingsTab::About;
@@ -860,29 +1038,190 @@ impl Render for SerialWorkspace {
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
                 this.set_terminal_font_size(12, cx);
             }))
-            // Resizable 3-column split workbench (drag either boundary to adjust widths)
-            .child(
-                h_resizable("workspace-columns")
-                    .with_state(&self.columns_resize_state)
-                    .child(
-                        resizable_panel()
-                            .size(px(256.))
-                            .size_range(px(214.)..px(420.))
-                            .child(left_col),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size_range(px(320.)..Pixels::MAX)
-                            .child(center_col),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size(px(280.))
-                            .size_range(px(224.)..px(460.))
-                            .child(right_col),
-                    ),
-            )
+            // Main 3-column (or 1/2-column when sidebars collapsed) resizable workbench
+            .child(div().flex_1().min_h_0().w_full().child(cols))
+            // Dedicated Commercial Bottom Status Bar
+            .child(status_bar)
             .children(settings_modal)
             .children(term_ctx_menu)
+    }
+}
+
+impl SerialWorkspace {
+    fn reset_columns_resize_state(&mut self, cx: &mut Context<Self>) {
+        self.columns_resize_state = cx.new(|_| ResizableState::default());
+        self._columns_resize_sub = cx.observe(&self.columns_resize_state, |_, _, cx| cx.notify());
+    }
+
+    pub fn toggle_left_panel(&mut self, cx: &mut Context<Self>) {
+        self.config.show_left_panel = !self.config.show_left_panel;
+        self.reset_columns_resize_state(cx);
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
+        self.config.show_right_panel = !self.config.show_right_panel;
+        self.reset_columns_resize_state(cx);
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub fn reset_workspace_layout(&mut self, cx: &mut Context<Self>) {
+        self.config.show_left_panel = true;
+        self.config.show_right_panel = true;
+        self.config.left_panel_width = 244;
+        self.config.right_panel_width = 258;
+        self.reset_columns_resize_state(cx);
+        self.persist_config();
+        cx.notify();
+    }
+
+    /// Dedicated bottom status bar displaying connection state, port parameters, transient feedback,
+    /// live RX/TX byte & throughput telemetry, active charset, and quick font/scale controls.
+    fn render_bottom_status_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = SerialPalette::from_cx(cx, self.config.palette);
+        let t = self.i18n();
+        let dot_color = match self.connection {
+            ConnectionState::Connected => p.success,
+            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => p.warning,
+            ConnectionState::Disconnected => p.text_muted.opacity(0.45),
+        };
+        let status_fg = if self.status_is_error {
+            p.danger
+        } else {
+            p.text_secondary
+        };
+        let short_port = self
+            .config
+            .serial
+            .port_name
+            .strip_prefix("/dev/cu.")
+            .or_else(|| self.config.serial.port_name.strip_prefix("/dev/tty."))
+            .or_else(|| self.config.serial.port_name.strip_prefix("/dev/"))
+            .unwrap_or(&self.config.serial.port_name);
+        let uart_summary = format!("{short_port} · {}", self.config.serial.summary_badge());
+        let has_undo_preset = self.last_deleted_preset.is_some();
+
+        h_flex()
+            .id("workspace-status-bar")
+            .debug_selector(|| "workspace-status-bar".to_string())
+            .w_full()
+            .h(rems(1.6))
+            .px_2p5()
+            .gap_2()
+            .justify_between()
+            .items_center()
+            .bg(p.bg_header)
+            .border_t_1()
+            .border_color(p.border)
+            .text_size(rems(0.66))
+            // Left: Live connection indicator + UART badge + feedback message + optional Undo
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
+                            .child(
+                                div()
+                                    .font_family(platform_mono_font())
+                                    .text_color(p.text_primary)
+                                    .child(uart_summary),
+                            ),
+                    )
+                    .child(div().w(px(1.)).h(rems(0.75)).bg(p.border))
+                    .child(
+                        div()
+                            .text_color(status_fg)
+                            .truncate()
+                            .child(self.status_message.clone()),
+                    )
+                    .when(has_undo_preset, |el| {
+                        el.child(
+                            Button::new("btn-undo-preset-del")
+                                .debug_selector(|| "btn-undo-preset-del".to_string())
+                                .xsmall()
+                                .compact()
+                                .outline()
+                                .icon(IconName::Undo2)
+                                .label(t.undo())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.undo_delete_preset(cx);
+                                })),
+                        )
+                    }),
+            )
+            // Right: RX / TX live counters + Reset + Charset + Font/Scale shortcut
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .font_family(platform_mono_font())
+                            .child(div().text_color(p.rx).child(format!(
+                                "RX {} ({})",
+                                self.log_buffer.rx_bytes,
+                                format_rate(self.rx_rate_bps)
+                            )))
+                            .child(div().text_color(p.text_muted).child("·"))
+                            .child(
+                                div()
+                                    .text_color(p.tx)
+                                    .child(format!("TX {}", self.log_buffer.tx_bytes)),
+                            ),
+                    )
+                    .child(
+                        Button::new("btn-reset-counters")
+                            .xsmall()
+                            .compact()
+                            .ghost()
+                            .tooltip(t.tip_reset_counters())
+                            .label(t.reset())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.log_buffer.reset_counters();
+                                this.last_rx_bytes_sample = 0;
+                                this.last_tx_bytes_sample = 0;
+                                this.rx_rate_bps = 0.0;
+                                this.tx_rate_bps = 0.0;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().w(px(1.)).h(rems(0.75)).bg(p.border))
+                    .child(
+                        div()
+                            .font_family(platform_mono_font())
+                            .text_color(p.text_secondary)
+                            .child(self.config.encoding.label()),
+                    )
+                    .child(div().w(px(1.)).h(rems(0.75)).bg(p.border))
+                    .child(
+                        Button::new("btn-status-appearance")
+                            .xsmall()
+                            .compact()
+                            .ghost()
+                            .tooltip(t.tip_settings())
+                            .label(format!(
+                                "{}px · {}%",
+                                self.config.terminal_font_size, self.config.ui_scale_percent
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_settings = true;
+                                this.settings_tab = SettingsTab::Appearance;
+                                this.recording_shortcut = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
     }
 }

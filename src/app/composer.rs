@@ -1,7 +1,10 @@
 //! Center Column bottom manual payload composer (Text/HEX, EOL, CRC, periodic loop, file streaming, multi-line input).
 
-use super::{SerialWorkspace, TxComposerNewline, TxComposerSend};
-use crate::protocol::{ChecksumAlgo, LineEnding, TxMode};
+use super::{
+    AddComposerToPresets, SerialWorkspace, TxComposerNewline, TxComposerSend,
+    format_keystroke_display,
+};
+use crate::protocol::{ChecksumAlgo, LineEnding, TxMode, build_tx_payload_encoded};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
     Context, Corner, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled, div,
@@ -28,6 +31,28 @@ impl SerialWorkspace {
         let current_crc = self.config.checksum;
         let unescape = self.config.unescape_ascii;
         let history_snapshot = self.config.tx_history.clone();
+        let raw_tx = self.tx_input.read(cx).value().to_string();
+        let tx_byte_preview = if raw_tx.is_empty() {
+            None
+        } else {
+            build_tx_payload_encoded(
+                &raw_tx,
+                self.config.tx_mode,
+                self.config.encoding,
+                current_eol,
+                current_crc,
+                unescape,
+            )
+            .ok()
+            .map(|b| b.len())
+        };
+        let send_tip = format!(
+            "{} ({} · {} {})",
+            t.send(),
+            format_keystroke_display(&self.config.keybindings.tx_send),
+            format_keystroke_display(&self.config.keybindings.tx_newline),
+            t.kb_tx_newline(),
+        );
 
         let crc_badge = match current_crc {
             ChecksumAlgo::None => "No CRC",
@@ -53,6 +78,7 @@ impl SerialWorkspace {
             // Row A: Format, EOL, CRC, Manual Periodic Loop, History, File
             .child(
                 h_flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
                     .gap_1()
@@ -244,6 +270,7 @@ impl SerialWorkspace {
                                         .compact()
                                         .ghost()
                                         .icon(IconName::GalleryVerticalEnd)
+                                        .tooltip(t.tip_history())
                                         .disabled(history_snapshot.is_empty())
                                         .dropdown_menu_with_anchor(Corner::BottomRight, {
                                             move |mut menu, _, _| {
@@ -299,10 +326,27 @@ impl SerialWorkspace {
                                     .compact()
                                     .ghost()
                                     .icon(IconName::FolderOpen)
+                                    .tooltip(t.tip_send_file())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.prompt_and_send_file(cx);
                                     }))
                                     .into_any_element()
+                            })
+                            .when_some(tx_byte_preview, |el, len| {
+                                el.child(
+                                    div()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(px(3.))
+                                        .bg(p.bg_app)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .font_family(platform_mono_font())
+                                        .text_size(rems(0.62))
+                                        .text_color(p.text_muted)
+                                        .whitespace_nowrap()
+                                        .child(format!("{len} B")),
+                                )
                             })
                             .child(
                                 Button::new("btn-add-preset")
@@ -311,6 +355,11 @@ impl SerialWorkspace {
                                     .compact()
                                     .outline()
                                     .icon(IconName::Plus)
+                                    .tooltip_with_action(
+                                        t.tip_add_preset(),
+                                        &AddComposerToPresets,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .label(t.add_to_presets())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.add_composer_to_presets(window, cx);
@@ -318,6 +367,17 @@ impl SerialWorkspace {
                             ),
                     ),
             )
+            // Optional inline validation error explanation when HEX/payload is malformed
+            .when_some(self.tx_error_message.clone(), |el, err_msg| {
+                el.child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .text_size(rems(0.64))
+                        .text_color(p.danger)
+                        .child(div().truncate().child(err_msg)),
+                )
+            })
             // Row B: Multi-Line Auto-Grow Payload Input (Enter = Send, Shift+Enter = Newline) + Send Button
             .child(
                 h_flex()
@@ -384,6 +444,7 @@ impl SerialWorkspace {
                             .small()
                             .compact()
                             .primary()
+                            .tooltip(send_tip)
                             .label(t.send())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.transmit_composer_payload(cx);

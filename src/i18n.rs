@@ -277,20 +277,17 @@ impl I18n {
     // Viewport empty hints
     pub fn empty_offline(self) -> &'static str {
         self.pick(
-            "未连接串口 — 在左侧选择端口（或 loopback://virtual）并点击「打开串口」",
-            "Offline — select a port on the left (or loopback://virtual) and click Open Port",
+            "在左侧选择端口并点击「打开串口」",
+            "Select a port on the left and click Open Port",
         )
     }
     pub fn empty_online_direct(self) -> &'static str {
-        self.pick(
-            "串口已打开，等待收发数据...",
-            "Port open. Waiting for serial data...",
-        )
+        self.pick("等待收发数据...", "Waiting for serial data...")
     }
     pub fn empty_online_terminal(self) -> &'static str {
         self.pick(
-            "终端模式已连接 — 点击此处直接键盘输入，或使用下方输入框发送",
-            "Terminal connected — click here to type directly, or send from the input box below",
+            "点击此处直接输入，或在下方发送",
+            "Click here to type, or send from below",
         )
     }
     pub fn terminal_focused_badge(self) -> &'static str {
@@ -497,5 +494,233 @@ impl I18n {
     }
     pub fn done(self) -> &'static str {
         self.pick("完成", "Done")
+    }
+
+    // Tooltips, Commercial UX, Status Bar, Presets Pro, Tabs & Settings General
+    pub fn tip_refresh_ports(self) -> &'static str {
+        self.pick("刷新串口列表", "Refresh serial ports")
+    }
+    pub fn tip_settings(self) -> &'static str {
+        self.pick("打开设置", "Open Settings")
+    }
+    pub fn tip_toggle_theme(self) -> &'static str {
+        self.pick("切换亮色 / 暗色主题", "Toggle Light / Dark theme")
+    }
+    pub fn tip_toggle_lang(self) -> &'static str {
+        self.pick("切换界面语言 (中/EN)", "Switch language (EN/中文)")
+    }
+    pub fn tip_toggle_left_panel(self) -> &'static str {
+        self.pick("折叠 / 展开左侧配置栏", "Toggle left config sidebar")
+    }
+    pub fn tip_toggle_right_panel(self) -> &'static str {
+        self.pick("折叠 / 展开右侧快捷栏", "Toggle right quick-send sidebar")
+    }
+    pub fn tip_search(self) -> &'static str {
+        self.pick("在日志中搜索关键词 / HEX", "Search in log / HEX")
+    }
+    pub fn tip_search_case(self) -> &'static str {
+        self.pick("区分大小写", "Match Case")
+    }
+    pub fn tip_search_prev(self) -> &'static str {
+        self.pick("上一个匹配 (Shift+Enter)", "Previous match (Shift+Enter)")
+    }
+    pub fn tip_search_next(self) -> &'static str {
+        self.pick("下一个匹配 (Enter)", "Next match (Enter)")
+    }
+    pub fn tip_pause(self) -> &'static str {
+        self.pick(
+            "暂停 / 恢复接收显示（后台持续缓冲）",
+            "Pause / resume display (buffers in background)",
+        )
+    }
+    pub fn tip_copy_all(self) -> &'static str {
+        self.pick("复制全部终端输出", "Copy all output to clipboard")
+    }
+    pub fn tip_save_menu(self) -> &'static str {
+        self.pick(
+            "导出日志或开关实时落盘记录",
+            "Export log or toggle live disk recording",
+        )
+    }
+    pub fn tip_clear_log(self) -> &'static str {
+        self.pick("清空终端与缓冲区", "Clear terminal and log buffer")
+    }
+    pub fn tip_reset_counters(self) -> &'static str {
+        self.pick("清零 RX / TX 字节统计", "Reset RX / TX byte counters")
+    }
+    pub fn tip_history(self) -> &'static str {
+        self.pick(
+            "发送历史记录（输入框按 ↑/↓ 快速翻阅）",
+            "TX History (use ↑/↓ in composer)",
+        )
+    }
+    pub fn tip_send_file(self) -> &'static str {
+        self.pick("按分块流式发送本地文件", "Stream a local file in chunks")
+    }
+    pub fn tip_add_preset(self) -> &'static str {
+        self.pick(
+            "将当前发送内容保存到右侧快捷指令",
+            "Save current payload to Quick Presets",
+        )
+    }
+    pub fn tip_send_break(self) -> &'static str {
+        self.pick("发送 50ms 串口 BREAK 信号", "Send 50ms UART BREAK signal")
+    }
+    pub fn tip_dtr(self) -> &'static str {
+        self.pick(
+            "点击切换 DTR (Data Terminal Ready) 电平",
+            "Click to toggle DTR line level",
+        )
+    }
+    pub fn tip_rts(self) -> &'static str {
+        self.pick(
+            "点击切换 RTS (Request to Send) 电平",
+            "Click to toggle RTS line level",
+        )
+    }
+    pub fn tip_new_tab(self) -> &'static str {
+        self.pick(
+            "新建独立串口会话标签页",
+            "New independent serial session tab",
+        )
+    }
+    pub fn tip_tab_rename(self) -> &'static str {
+        self.pick(
+            "双击重命名 · 中键关闭",
+            "Double-click to rename · Middle-click to close",
+        )
+    }
+    pub fn tip_load_to_composer(self) -> &'static str {
+        self.pick("点击载入到下方输入框", "Click to load into composer")
+    }
+    pub fn tip_move_up(self) -> &'static str {
+        self.pick("上移", "Move up")
+    }
+    pub fn tip_move_down(self) -> &'static str {
+        self.pick("下移", "Move down")
+    }
+    pub fn tip_duplicate_preset(self) -> &'static str {
+        self.pick("复制一份预设", "Duplicate preset")
+    }
+    pub fn tip_edit_preset(self) -> &'static str {
+        self.pick("编辑预设", "Edit preset")
+    }
+    pub fn tip_delete_preset(self) -> &'static str {
+        self.pick("删除预设", "Delete preset")
+    }
+    pub fn tip_preset_more(self) -> &'static str {
+        self.pick(
+            "导入 / 导出预设集或恢复默认",
+            "Import / export presets or restore defaults",
+        )
+    }
+
+    // Empty state & Jump to bottom
+    pub fn empty_state_title(self) -> &'static str {
+        self.pick("等待连接串口", "Ready to Connect")
+    }
+    pub fn short_connect(self) -> &'static str {
+        self.pick("连接", "Connect")
+    }
+    pub fn short_search(self) -> &'static str {
+        self.pick("搜索", "Search")
+    }
+    pub fn try_loopback(self) -> &'static str {
+        self.pick("虚拟环回", "Loopback")
+    }
+    pub fn jump_to_bottom(self) -> &'static str {
+        self.pick("回到底部", "Jump to Latest")
+    }
+
+    // Context menu additions
+    pub fn copy_as_hex(self) -> &'static str {
+        self.pick("复制为 HEX", "Copy as HEX")
+    }
+    pub fn send_to_composer(self) -> &'static str {
+        self.pick("填入发送框", "Load to Composer")
+    }
+    pub fn find_selection(self) -> &'static str {
+        self.pick("搜索选中内容", "Find Selection")
+    }
+
+    // Presets Pro & Undo
+    pub fn preset_search_placeholder(self) -> &'static str {
+        self.pick("筛选快捷指令...", "Filter presets...")
+    }
+    pub fn import_presets(self) -> &'static str {
+        self.pick("导入预设集 (.json)...", "Import Presets (.json)...")
+    }
+    pub fn export_presets(self) -> &'static str {
+        self.pick("导出预设集 (.json)...", "Export Presets (.json)...")
+    }
+    pub fn restore_default_presets(self) -> &'static str {
+        self.pick("恢复默认预设", "Restore Default Presets")
+    }
+    pub fn undo(self) -> &'static str {
+        self.pick("撤销", "Undo")
+    }
+    pub fn preset_deleted(self) -> &'static str {
+        self.pick("已删除预设", "Deleted preset")
+    }
+    pub fn preset_restored(self) -> &'static str {
+        self.pick("已恢复预设", "Preset restored")
+    }
+
+    // Settings General & Behavior
+    pub fn settings_tab_general(self) -> &'static str {
+        self.pick("行为与传输", "General")
+    }
+    pub fn clear_after_send_label(self) -> &'static str {
+        self.pick("发送后清空输入框", "Clear composer after send")
+    }
+    pub fn clear_after_send_desc(self) -> &'static str {
+        self.pick(
+            "每次手动发送成功后自动清空底部输入框",
+            "Automatically clear manual input after sending",
+        )
+    }
+    pub fn file_chunk_size_label(self) -> &'static str {
+        self.pick("文件发送分块大小", "File Stream Chunk Size")
+    }
+    pub fn file_chunk_delay_label(self) -> &'static str {
+        self.pick("文件分块间隔延迟", "File Chunk Delay")
+    }
+    pub fn reset_layout_label(self) -> &'static str {
+        self.pick("工作区布局", "Workspace Layout")
+    }
+    pub fn reset_layout_btn(self) -> &'static str {
+        self.pick("重置侧边栏与列宽", "Reset Panels & Widths")
+    }
+    pub fn shortcut_conflict(self) -> &'static str {
+        self.pick("快捷键冲突", "Conflict")
+    }
+
+    // Localized runtime status messages
+    pub fn status_copied(self) -> &'static str {
+        self.pick("已复制到剪贴板", "Copied to clipboard")
+    }
+    pub fn status_copied_selection(self) -> &'static str {
+        self.pick("已复制选中内容", "Copied selection")
+    }
+    pub fn status_copied_hex(self) -> &'static str {
+        self.pick("已复制 HEX 数据", "Copied HEX")
+    }
+    pub fn status_empty_payload(self) -> &'static str {
+        self.pick("发送内容为空", "Empty payload")
+    }
+    pub fn status_port_closed(self) -> &'static str {
+        self.pick("请先打开串口", "Open port first")
+    }
+    pub fn status_log_empty(self) -> &'static str {
+        self.pick("暂无日志内容", "Log is empty")
+    }
+    pub fn status_timer_stopped(self) -> &'static str {
+        self.pick("定时发送已停止", "Timer stopped")
+    }
+    pub fn status_loaded_composer(self) -> &'static str {
+        self.pick("已载入到输入框", "Loaded into composer")
+    }
+    pub fn section_connection(self) -> &'static str {
+        self.pick("连接参数", "Connection")
     }
 }

@@ -1,22 +1,29 @@
 //! Multi-tab workbench hosting multiple independent [`SerialWorkspace`] sessions.
 
-use super::{CloseTab, ConnectionState, NewTab, SerialWorkspace, SettingsTab, ToggleLiveLog};
+use super::{
+    CloseTab, ConnectionState, NewTab, NextTab, PrevTab, SerialWorkspace, SettingsTab,
+    ToggleLiveLog,
+};
 use crate::cli::CliOptions;
 use crate::config::{WorkMode, WorkspaceConfig};
 use crate::protocol::DisplayMode;
 use crate::theme::SerialPalette;
 use crate::updater::UpdateStatus;
 use gpui::{
-    App, Context, Entity, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Render, Styled, Subscription, Window, div, prelude::*, px, rems,
+    App, Context, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Render, Styled, Subscription, Window, div, prelude::*, px, rems,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
 
 /// Top-level multi-tab container allowing concurrent connections to multiple serial ports.
 pub struct TabWorkbench {
     pub tabs: Vec<Entity<SerialWorkspace>>,
     pub active_idx: usize,
+    tab_rx_seen: Vec<u64>,
+    renaming_tab_idx: Option<usize>,
+    tab_rename_input: Entity<InputState>,
     spawn_tickers: bool,
     persist_enabled: bool,
     _subscriptions: Vec<Subscription>,
@@ -48,9 +55,13 @@ impl TabWorkbench {
             initial.update(cx, |ws, cx| ws.connect_port(cx));
         }
 
+        let tab_rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tab name..."));
         let mut bench = Self {
             tabs: vec![initial],
             active_idx: 0,
+            tab_rx_seen: vec![0],
+            renaming_tab_idx: None,
+            tab_rename_input,
             spawn_tickers: true,
             persist_enabled: true,
             _subscriptions: Vec::new(),
@@ -68,9 +79,13 @@ impl TabWorkbench {
     ) -> Self {
         let initial =
             cx.new(|cx| SerialWorkspace::with_options(config, spawn_tickers, false, window, cx));
+        let tab_rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tab name..."));
         let mut bench = Self {
             tabs: vec![initial],
             active_idx: 0,
+            tab_rx_seen: vec![0],
+            renaming_tab_idx: None,
+            tab_rename_input,
             spawn_tickers,
             persist_enabled: false,
             _subscriptions: Vec::new(),
@@ -115,7 +130,9 @@ impl TabWorkbench {
             SerialWorkspace::with_options(cfg, spawn_tickers, persist_enabled, window, cx)
         });
         self.tabs.push(new_tab);
+        self.tab_rx_seen.push(0);
         self.active_idx = self.tabs.len() - 1;
+        self.renaming_tab_idx = None;
         self.resubscribe_tabs(cx);
         self.focus_active_tab(window, cx);
         cx.notify();
@@ -124,10 +141,52 @@ impl TabWorkbench {
     /// Switches to tab `idx` without disrupting background sessions.
     pub fn select_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         if idx < self.tabs.len() && idx != self.active_idx {
+            self.renaming_tab_idx = None;
             self.active_idx = idx;
+            let seq = self.tabs[idx].read(cx).rx_event_seq;
+            if let Some(slot) = self.tab_rx_seen.get_mut(idx) {
+                *slot = seq;
+            }
             self.focus_active_tab(window, cx);
             cx.notify();
         }
+    }
+
+    pub fn select_next_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let len = self.tabs.len();
+        if len <= 1 {
+            return;
+        }
+        let next = ((self.active_idx as isize + delta).rem_euclid(len as isize)) as usize;
+        self.select_tab(next, window, cx);
+    }
+
+    pub fn begin_rename_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(idx) else {
+            return;
+        };
+        let current = tab.read(cx).custom_tab_name.clone().unwrap_or_default();
+        self.renaming_tab_idx = Some(idx);
+        self.tab_rename_input.update(cx, |i, cx| {
+            i.set_value(current, window, cx);
+            i.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn commit_rename_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(idx) = self.renaming_tab_idx.take() else {
+            return;
+        };
+        let raw = self.tab_rename_input.read(cx).value().trim().to_string();
+        if let Some(tab) = self.tabs.get(idx) {
+            tab.update(cx, |ws, cx| {
+                ws.custom_tab_name = if raw.is_empty() { None } else { Some(raw) };
+                cx.notify();
+            });
+        }
+        self.focus_active_tab(window, cx);
+        cx.notify();
     }
 
     /// Closes tab `idx` (disconnecting its serial port cleanly) if more than one tab exists.
@@ -135,7 +194,11 @@ impl TabWorkbench {
         if self.tabs.len() <= 1 || idx >= self.tabs.len() {
             return;
         }
+        self.renaming_tab_idx = None;
         let removed = self.tabs.remove(idx);
+        if idx < self.tab_rx_seen.len() {
+            self.tab_rx_seen.remove(idx);
+        }
         removed.update(cx, |ws, cx| {
             ws.stop_live_log(cx);
             ws.disconnect_port(cx);
@@ -166,6 +229,22 @@ impl TabWorkbench {
             self._subscriptions
                 .push(cx.observe(tab, |_, _, cx| cx.notify()));
         }
+        self._subscriptions.push(cx.subscribe(
+            &self.tab_rename_input,
+            |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Blur) && this.renaming_tab_idx.is_some() {
+                    let idx = this.renaming_tab_idx.take().unwrap();
+                    let raw = this.tab_rename_input.read(cx).value().trim().to_string();
+                    if let Some(tab) = this.tabs.get(idx) {
+                        tab.update(cx, |ws, cx| {
+                            ws.custom_tab_name = if raw.is_empty() { None } else { Some(raw) };
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                }
+            },
+        ));
     }
 
     fn short_port_label(port: &str) -> &str {
@@ -215,13 +294,22 @@ impl Render for TabWorkbench {
         }
 
         let p = SerialPalette::from_cx(cx, palette);
+        let t = active.read(cx).i18n();
         let tab_count = self.tabs.len();
+
+        // Keep active tab's seen RX sequence up to date
+        if self.tab_rx_seen.len() < tab_count {
+            self.tab_rx_seen.resize(tab_count, 0);
+        }
+        if let Some(active_tab) = self.tabs.get(self.active_idx) {
+            self.tab_rx_seen[self.active_idx] = active_tab.read(cx).rx_event_seq;
+        }
 
         let mut tab_strip = h_flex()
             .id("workbench-tab-bar")
             .debug_selector(|| "workbench-tab-bar".to_string())
             .w_full()
-            .h(rems(1.75))
+            .h(rems(1.85))
             .px_2()
             .gap_1()
             .items_center()
@@ -232,28 +320,37 @@ impl Render for TabWorkbench {
 
         for (idx, tab) in self.tabs.iter().enumerate() {
             let is_active = idx == self.active_idx;
-            let (conn, port_name, baud_rate, is_recording) = {
+            let is_renaming = self.renaming_tab_idx == Some(idx);
+            let (conn, port_name, baud_rate, is_recording, custom_name, rx_seq) = {
                 let ws = tab.read(cx);
                 (
                     ws.connection.clone(),
                     ws.config.serial.port_name.clone(),
                     ws.config.serial.baud_rate,
                     ws.is_live_logging(),
+                    ws.custom_tab_name.clone(),
+                    ws.rx_event_seq,
                 )
             };
+            let has_unread = !is_active && rx_seq > self.tab_rx_seen.get(idx).copied().unwrap_or(0);
             let dot_color = match conn {
                 ConnectionState::Connected => p.success,
                 ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => p.warning,
                 ConnectionState::Disconnected => p.text_muted.opacity(0.45),
             };
             let short_name = Self::short_port_label(&port_name);
-            let title = format!("{short_name} · {baud_rate}");
+            let title = if let Some(alias) = custom_name {
+                format!("{alias} · {baud_rate}")
+            } else {
+                format!("{short_name} · {baud_rate}")
+            };
 
             tab_strip = tab_strip.child(
                 h_flex()
                     .id(("workbench-tab", idx))
                     .debug_selector(move || format!("tab-session-{idx}"))
-                    .h(rems(1.375))
+                    .relative()
+                    .h(rems(1.42))
                     .px_2()
                     .gap_1p5()
                     .items_center()
@@ -269,14 +366,55 @@ impl Render for TabWorkbench {
                     .hover(|s| s.bg(if is_active { p.bg_app } else { p.bg_hover }))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.select_tab(idx, window, cx);
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            if ev.click_count >= 2 {
+                                this.select_tab(idx, window, cx);
+                                this.begin_rename_tab(idx, window, cx);
+                            } else {
+                                this.select_tab(idx, window, cx);
+                            }
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, window, cx| {
+                            this.close_tab(idx, window, cx);
+                        }),
+                    )
+                    .when(is_active, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left_1()
+                                .right_1()
+                                .bottom_0()
+                                .h(px(2.))
+                                .rounded(px(1.))
+                                .bg(p.primary),
+                        )
+                    })
                     .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
-                    .child(
+                    .child(if is_renaming {
                         div()
-                            .max_w(rems(10.5))
+                            .w(rems(8.0))
+                            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                                if ev.keystroke.key == "enter" {
+                                    cx.stop_propagation();
+                                    window.prevent_default();
+                                    this.commit_rename_tab(window, cx);
+                                } else if ev.keystroke.key == "escape" {
+                                    cx.stop_propagation();
+                                    window.prevent_default();
+                                    this.renaming_tab_idx = None;
+                                    this.focus_active_tab(window, cx);
+                                    cx.notify();
+                                }
+                            }))
+                            .child(Input::new(&self.tab_rename_input).xsmall())
+                            .into_any_element()
+                    } else {
+                        div()
+                            .max_w(rems(11.5))
                             .truncate()
                             .text_size(rems(0.7))
                             .font_weight(if is_active {
@@ -289,12 +427,16 @@ impl Render for TabWorkbench {
                             } else {
                                 p.text_secondary
                             })
-                            .child(title),
-                    )
+                            .child(title)
+                            .into_any_element()
+                    })
+                    .when(has_unread, |el| {
+                        el.child(div().size(px(5.)).rounded(px(3.)).bg(p.primary))
+                    })
                     .when(is_recording, |el| {
                         el.child(div().size(px(5.)).rounded(px(3.)).bg(p.danger))
                     })
-                    .when(tab_count > 1, |el| {
+                    .when(tab_count > 1 && !is_renaming, |el| {
                         el.child(
                             div()
                                 .id(("tab-close-btn", idx))
@@ -329,6 +471,7 @@ impl Render for TabWorkbench {
                 .compact()
                 .ghost()
                 .icon(IconName::Plus)
+                .tooltip_with_action(t.tip_new_tab(), &NewTab, None)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.add_tab(window, cx);
                 })),
@@ -379,6 +522,12 @@ impl Render for TabWorkbench {
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let idx = this.active_idx;
                 this.close_tab(idx, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.select_next_tab(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
+                this.select_next_tab(-1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleLiveLog, _, cx| {
                 let ws = this.active_workspace();

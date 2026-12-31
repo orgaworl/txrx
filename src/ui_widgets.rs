@@ -3,9 +3,9 @@
 use crate::framing::{EntryKind, LogEntry};
 use crate::protocol::{CharEncoding, DisplayMode};
 use crate::theme::SerialPalette;
-use gpui::{Div, ElementId, InteractiveElement, ParentElement, Stateful, Styled, div, px};
+use gpui::{Div, ElementId, InteractiveElement, ParentElement, Stateful, Styled, div, px, rems};
 
-/// Ultra-compact 16px hardware modem line indicator (`DTR`, `RTS`, `CTS`, `DSR`) for the footer.
+/// Ultra-compact hardware modem line indicator (`DTR`, `RTS`, `CTS`, `DSR`).
 pub fn signal_pill(
     id: impl Into<ElementId>,
     name: &'static str,
@@ -24,10 +24,21 @@ pub fn signal_pill(
         .flex()
         .items_center()
         .gap(px(3.))
-        .px(px(4.))
-        .h(px(16.))
+        .px(px(5.))
+        .h(rems(1.15))
         .rounded(px(3.))
-        .text_size(px(10.5))
+        .border_1()
+        .border_color(if active {
+            palette.success.opacity(0.32)
+        } else {
+            palette.border.opacity(0.55)
+        })
+        .bg(if active {
+            palette.success.opacity(0.08)
+        } else {
+            gpui::transparent_black()
+        })
+        .text_size(rems(0.64))
         .text_color(if active {
             palette.text_primary
         } else {

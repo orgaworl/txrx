@@ -1,11 +1,13 @@
 //! Center Column header, keyword search bar, interactive TTY / HEX / Split viewport, mouse selection, and context menu.
 
 use super::{
-    ConnectionState, HScrollDrag, SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TermPos,
-    TerminalContextMenu, TerminalSelection,
+    ClearTerminal, FocusFilterInput, HScrollDrag, SelectionPane, SerialWorkspace, TERM_PAD_X,
+    TERM_PAD_Y, TermPos, TerminalContextMenu, TerminalSelection, ToggleLeftPanel, ToggleRightPanel,
+    VScrollDrag, format_keystroke_display,
 };
 use crate::config::WorkMode;
-use crate::protocol::{DisplayMode, format_rate};
+use crate::protocol::DisplayMode;
+use crate::serial::VIRTUAL_LOOPBACK_PORT;
 use crate::terminal::{ByteOrigin, TerminalMatch};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui::{
@@ -29,16 +31,24 @@ impl SerialWorkspace {
         let t = self.i18n();
         let ws = cx.entity().downgrade();
         let is_terminal = self.config.work_mode == WorkMode::Terminal;
-
-        let dot_color = match self.connection {
-            ConnectionState::Connected => p.success,
-            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => p.warning,
-            ConnectionState::Disconnected => p.text_muted.opacity(0.45),
+        let show_left = self.config.show_left_panel;
+        let show_right = self.config.show_right_panel;
+        let view_badge = match (is_terminal, self.config.display_mode) {
+            (true, DisplayMode::Ascii) => "TTY".to_string(),
+            (true, DisplayMode::Hex) => "HEX".to_string(),
+            (true, DisplayMode::Mixed) => "TTY | HEX".to_string(),
+            (false, DisplayMode::Ascii) => format!("{} · {}", t.mode_direct(), t.view_text()),
+            (false, DisplayMode::Hex) => format!("{} · HEX", t.mode_direct()),
+            (false, DisplayMode::Mixed) => format!("{} · {}", t.mode_direct(), t.view_mix()),
         };
-        let status_fg = if self.status_is_error {
-            p.danger
+        let is_rec = self.is_live_logging();
+        let rec_bytes = self.live_log_bytes();
+        let rec_size_str = if rec_bytes >= 1024 * 1024 {
+            format!("{:.1} MiB", rec_bytes as f64 / 1_048_576.0)
+        } else if rec_bytes >= 1024 {
+            format!("{:.1} KiB", rec_bytes as f64 / 1024.0)
         } else {
-            p.text_secondary
+            format!("{rec_bytes} B")
         };
 
         let pause_label = if self.paused {
@@ -62,59 +72,77 @@ impl SerialWorkspace {
             .size_full()
             .min_w_0()
             .bg(p.bg_app)
-            // 1. Slim Center Header Bar (32px): Status, Counters, Filter, Pause, Save, Clear
+            // 1. Focused Center Viewport Toolbar (32px): Sidebar toggles, View indicator, Search, Pause, Copy, Save, Clear
             .child(
                 h_flex()
                     .justify_between()
                     .items_center()
                     .gap_2()
-                    .px_2p5()
+                    .px_2()
                     .h(rems(2.0))
                     .bg(p.bg_header)
                     .border_b_1()
                     .border_color(p.border)
-                    .text_size(px(11.))
+                    .text_size(rems(0.68))
                     .child(
                         h_flex()
                             .gap_1p5()
+                            .items_center()
                             .min_w_0()
-                            .flex_1()
-                            .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
                             .child(
-                                div()
-                                    .text_color(status_fg)
-                                    .truncate()
-                                    .child(self.status_message.clone()),
-                            )
-                            .child(div().w(px(1.)).h(px(11.)).bg(p.border))
-                            .child(
-                                div()
-                                    .font_family(platform_mono_font())
-                                    .text_size(px(10.5))
-                                    .text_color(p.text_secondary)
-                                    .whitespace_nowrap()
-                                    .child(format!(
-                                        "RX {} ({}) · TX {}",
-                                        self.log_buffer.rx_bytes,
-                                        format_rate(self.rx_rate_bps),
-                                        self.log_buffer.tx_bytes
-                                    )),
-                            )
-                            .child(
-                                Button::new("btn-reset-counters")
+                                Button::new("btn-toggle-left-panel")
+                                    .debug_selector(|| "btn-toggle-left-panel".to_string())
                                     .xsmall()
                                     .compact()
                                     .ghost()
-                                    .label(t.reset())
+                                    .icon(if show_left {
+                                        IconName::PanelLeftClose
+                                    } else {
+                                        IconName::PanelLeftOpen
+                                    })
+                                    .tooltip_with_action(
+                                        t.tip_toggle_left_panel(),
+                                        &ToggleLeftPanel,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.log_buffer.reset_counters();
-                                        this.last_rx_bytes_sample = 0;
-                                        this.last_tx_bytes_sample = 0;
-                                        this.rx_rate_bps = 0.0;
-                                        this.tx_rate_bps = 0.0;
-                                        cx.notify();
+                                        this.toggle_left_panel(cx);
                                     })),
-                            ),
+                            )
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(px(4.))
+                                    .bg(p.bg_panel)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .font_family(platform_mono_font())
+                                    .text_size(rems(0.64))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(p.text_secondary)
+                                    .whitespace_nowrap()
+                                    .child(view_badge),
+                            )
+                            .when(is_rec, |el| {
+                                el.child(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(p.danger.opacity(0.12))
+                                        .border_1()
+                                        .border_color(p.danger.opacity(0.35))
+                                        .font_family(platform_mono_font())
+                                        .text_size(rems(0.62))
+                                        .text_color(p.danger)
+                                        .whitespace_nowrap()
+                                        .child(div().size(px(5.)).rounded(px(2.5)).bg(p.danger))
+                                        .child(format!("REC · {rec_size_str}")),
+                                )
+                            }),
                     )
                     .child(
                         h_flex()
@@ -122,7 +150,7 @@ impl SerialWorkspace {
                             .items_center()
                             .when(!is_terminal, |el| {
                                 el.child(
-                                    div().w(px(108.)).child(
+                                    div().w(rems(6.2)).child(
                                         Input::new(&self.filter_input)
                                             .xsmall()
                                             .cleanable(true)
@@ -143,6 +171,11 @@ impl SerialWorkspace {
                                     .when(self.show_search_bar, |b| b.custom(soft))
                                     .when(!self.show_search_bar, |b| b.ghost())
                                     .icon(IconName::Search)
+                                    .tooltip_with_action(
+                                        t.tip_search(),
+                                        &FocusFilterInput,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         if this.show_search_bar {
                                             this.close_search_bar(window, cx);
@@ -155,6 +188,7 @@ impl SerialWorkspace {
                                 let btn = Button::new("tog-pause")
                                     .xsmall()
                                     .compact()
+                                    .tooltip(t.tip_pause())
                                     .label(pause_label);
                                 let btn = if self.paused {
                                     btn.warning()
@@ -170,17 +204,17 @@ impl SerialWorkspace {
                                     .compact()
                                     .outline()
                                     .icon(IconName::Copy)
+                                    .tooltip(t.tip_copy_all())
                                     .label(t.copy())
                                     .on_click(cx.listener(|this, _, _, cx| this.copy_all_logs(cx))),
                             )
                             .child({
-                                let is_rec = self.is_live_logging();
-                                let rec_bytes = self.live_log_bytes();
                                 let save_btn = Button::new("btn-save-menu")
                                     .debug_selector(|| "btn-save-menu".to_string())
                                     .xsmall()
                                     .compact()
                                     .icon(IconName::File)
+                                    .tooltip(t.tip_save_menu())
                                     .label(if is_rec { "REC" } else { t.save() });
                                 let save_btn = if is_rec {
                                     save_btn.danger()
@@ -193,14 +227,7 @@ impl SerialWorkspace {
                                         let save_txt = t.save_text_log().to_string();
                                         let save_bin = t.save_raw_bin().to_string();
                                         let live_label = if is_rec {
-                                            let sz = if rec_bytes >= 1024 * 1024 {
-                                                format!("{:.1} MiB", rec_bytes as f64 / 1_048_576.0)
-                                            } else if rec_bytes >= 1024 {
-                                                format!("{:.1} KiB", rec_bytes as f64 / 1024.0)
-                                            } else {
-                                                format!("{rec_bytes} B")
-                                            };
-                                            format!("{} ({sz})", t.stop_live_log())
+                                            format!("{} ({rec_size_str})", t.stop_live_log())
                                         } else {
                                             t.start_live_log().to_string()
                                         };
@@ -250,10 +277,35 @@ impl SerialWorkspace {
                                     .compact()
                                     .ghost()
                                     .icon(IconName::Delete)
+                                    .tooltip_with_action(
+                                        t.tip_clear_log(),
+                                        &ClearTerminal,
+                                        Some("SerialWorkspace"),
+                                    )
                                     .label(t.clear())
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.clear_terminal(cx)),
                                     ),
+                            )
+                            .child(
+                                Button::new("btn-toggle-right-panel")
+                                    .debug_selector(|| "btn-toggle-right-panel".to_string())
+                                    .xsmall()
+                                    .compact()
+                                    .ghost()
+                                    .icon(if show_right {
+                                        IconName::PanelRightClose
+                                    } else {
+                                        IconName::PanelRightOpen
+                                    })
+                                    .tooltip_with_action(
+                                        t.tip_toggle_right_panel(),
+                                        &ToggleRightPanel,
+                                        Some("SerialWorkspace"),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_right_panel(cx);
+                                    })),
                             ),
                     ),
             )
@@ -269,6 +321,8 @@ impl SerialWorkspace {
 
     pub(super) fn render_search_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = SerialPalette::from_cx(cx, self.config.palette);
+        let soft = p.soft_toggle_variant(cx);
+        let t = self.i18n();
         let total = self.search_match_count();
         let has_query = !self.search_query.trim().is_empty();
         let badge = if !has_query {
@@ -282,7 +336,7 @@ impl SerialWorkspace {
         h_flex()
             .id("log-search-bar")
             .debug_selector(|| "log-search-bar".to_string())
-            .h(px(32.))
+            .h(rems(2.0))
             .px_2p5()
             .gap_1p5()
             .items_center()
@@ -293,7 +347,7 @@ impl SerialWorkspace {
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .max_w(px(320.))
+                    .max_w(rems(18.))
                     .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                         if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
                             cx.stop_propagation();
@@ -318,11 +372,30 @@ impl SerialWorkspace {
                             ),
                     ),
             )
+            .child(
+                Button::new("btn-search-case")
+                    .debug_selector(|| "btn-search-case".to_string())
+                    .xsmall()
+                    .compact()
+                    .when(self.search_case_sensitive, |b| b.custom(soft))
+                    .when(!self.search_case_sensitive, |b| b.outline())
+                    .icon(IconName::CaseSensitive)
+                    .tooltip(t.tip_search_case())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_case_sensitive = !this.search_case_sensitive;
+                        this.search_cursor = 0;
+                        this.recompute_search_matches();
+                        if this.search_match_count() > 0 {
+                            this.scroll_to_active_search_match();
+                        }
+                        cx.notify();
+                    })),
+            )
             .when(!badge.is_empty(), |el| {
                 el.child(
                     div()
                         .font_family(platform_mono_font())
-                        .text_size(px(11.))
+                        .text_size(rems(0.68))
                         .text_color(if total == 0 {
                             p.danger
                         } else {
@@ -338,6 +411,7 @@ impl SerialWorkspace {
                     .compact()
                     .outline()
                     .disabled(total == 0)
+                    .tooltip(t.tip_search_prev())
                     .icon(IconName::ChevronUp)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.step_search_match(false, cx);
@@ -350,6 +424,7 @@ impl SerialWorkspace {
                     .compact()
                     .outline()
                     .disabled(total == 0)
+                    .tooltip(t.tip_search_next())
                     .icon(IconName::ChevronDown)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.step_search_match(true, cx);
@@ -407,6 +482,36 @@ impl SerialWorkspace {
         };
 
         if self.terminal_screen.is_empty() && !self.connection.is_open() {
+            let kb = &self.config.keybindings;
+            let k_conn = format_keystroke_display(&kb.toggle_connection);
+            let k_find = format_keystroke_display(&kb.find_in_log);
+            let k_clear = format_keystroke_display(&kb.clear_terminal);
+            let k_set = format_keystroke_display(&kb.open_settings);
+            let hint_chip = |key: String, label: &'static str| {
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(3.))
+                            .bg(p.bg_panel)
+                            .border_1()
+                            .border_color(p.border)
+                            .font_family(platform_mono_font())
+                            .text_size(rems(0.62))
+                            .text_color(p.text_primary)
+                            .child(key),
+                    )
+                    .child(
+                        div()
+                            .text_size(rems(0.64))
+                            .text_color(p.text_muted)
+                            .child(label),
+                    )
+            };
+
             return div()
                 .id("terminal-viewport")
                 .debug_selector(|| "terminal-viewport".to_string())
@@ -419,8 +524,6 @@ impl SerialWorkspace {
                 .bg(p.bg_app)
                 .border_1()
                 .border_color(border_col)
-                .text_size(px(12.))
-                .text_color(p.text_muted)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
@@ -429,7 +532,80 @@ impl SerialWorkspace {
                     }),
                 )
                 .child(self.terminal_capture.clone())
-                .child(header_hint);
+                .child(
+                    v_flex()
+                        .max_w(rems(26.))
+                        .p_4()
+                        .gap_3()
+                        .items_center()
+                        .rounded(px(8.))
+                        .bg(p.bg_panel.opacity(0.65))
+                        .border_1()
+                        .border_color(p.border.opacity(0.75))
+                        .child(
+                            Icon::new(IconName::SquareTerminal)
+                                .size(rems(1.6))
+                                .text_color(p.primary),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(p.text_primary)
+                                        .child(t.empty_state_title()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_center()
+                                        .text_color(p.text_muted)
+                                        .child(header_hint),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("btn-empty-open")
+                                        .debug_selector(|| "btn-empty-open".to_string())
+                                        .xsmall()
+                                        .primary()
+                                        .label(t.open())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.connect_port(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("btn-empty-loopback")
+                                        .debug_selector(|| "btn-empty-loopback".to_string())
+                                        .xsmall()
+                                        .outline()
+                                        .label(t.try_loopback())
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.set_port_name(VIRTUAL_LOOPBACK_PORT, window, cx);
+                                            this.connect_port(cx);
+                                        })),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap_2p5()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(p.border.opacity(0.6))
+                                .child(hint_chip(k_conn, t.short_connect()))
+                                .child(hint_chip(k_find, t.short_search()))
+                                .child(hint_chip(k_clear, t.clear()))
+                                .child(hint_chip(k_set, t.settings_title())),
+                        ),
+                );
         }
 
         if self.terminal_screen.is_empty() && self.connection.is_open() && !term_focused {
@@ -483,6 +659,7 @@ impl SerialWorkspace {
                     total_vrows,
                     show_cursor,
                     max_tty_h,
+                    0.0,
                     p,
                     cx,
                 );
@@ -491,6 +668,7 @@ impl SerialWorkspace {
                     total_vrows,
                     false,
                     max_hex_h,
+                    max_v,
                     p,
                     cx,
                 );
@@ -510,13 +688,13 @@ impl SerialWorkspace {
                                         .min_w_0()
                                         .child(
                                             h_flex()
-                                                .h(px(22.))
+                                                .h(rems(1.4))
                                                 .px_2p5()
                                                 .items_center()
                                                 .bg(p.bg_header)
                                                 .border_b_1()
                                                 .border_color(p.border)
-                                                .text_size(px(10.5))
+                                                .text_size(rems(0.64))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(p.text_muted)
                                                 .child("TTY"),
@@ -533,13 +711,13 @@ impl SerialWorkspace {
                                         .min_w_0()
                                         .child(
                                             h_flex()
-                                                .h(px(22.))
+                                                .h(rems(1.4))
                                                 .px_2p5()
                                                 .items_center()
                                                 .bg(p.bg_header)
                                                 .border_b_1()
                                                 .border_color(p.border)
-                                                .text_size(px(10.5))
+                                                .text_size(rems(0.64))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(p.text_muted)
                                                 .child("HEX"),
@@ -551,7 +729,15 @@ impl SerialWorkspace {
                     .into_any_element()
             }
             DisplayMode::Hex => self
-                .render_terminal_text_pane(SelectionPane::Hex, total_vrows, false, max_hex_h, p, cx)
+                .render_terminal_text_pane(
+                    SelectionPane::Hex,
+                    total_vrows,
+                    false,
+                    max_hex_h,
+                    max_v,
+                    p,
+                    cx,
+                )
                 .into_any_element(),
             DisplayMode::Ascii => self
                 .render_terminal_text_pane(
@@ -559,11 +745,14 @@ impl SerialWorkspace {
                     total_vrows,
                     show_cursor,
                     max_tty_h,
+                    max_v,
                     p,
                     cx,
                 )
                 .into_any_element(),
         };
+
+        let show_jump_bottom = !self.term_stick_to_bottom && max_v > 4.0;
 
         div()
             .id("terminal-viewport")
@@ -578,11 +767,35 @@ impl SerialWorkspace {
             .border_color(border_col)
             .child(self.terminal_capture.clone())
             .child(body)
+            .when(show_jump_bottom, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right_4()
+                        .bottom(if self.connection.is_open() {
+                            rems(2.1)
+                        } else {
+                            rems(0.6)
+                        })
+                        .child(
+                            Button::new("btn-jump-bottom")
+                                .debug_selector(|| "btn-jump-bottom".to_string())
+                                .xsmall()
+                                .compact()
+                                .primary()
+                                .icon(IconName::ArrowDown)
+                                .label(t.jump_to_bottom())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.jump_terminal_to_bottom(cx);
+                                })),
+                        ),
+                )
+            })
             .when(self.connection.is_open(), |el| {
                 el.child(
                     div()
                         .absolute()
-                        .right_2()
+                        .right_4()
                         .bottom_2()
                         .px_1p5()
                         .py_0p5()
@@ -592,7 +805,7 @@ impl SerialWorkspace {
                         } else {
                             p.bg_panel
                         })
-                        .text_size(px(10.))
+                        .text_size(rems(0.62))
                         .text_color(if term_focused {
                             p.primary
                         } else {
@@ -606,12 +819,14 @@ impl SerialWorkspace {
     /// Renders a clipped, mouse-selectable terminal text pane with optional automatic word wrap
     /// (or horizontal scrolling when word wrap is off), used for full-width TTY mode as well as
     /// synchronized Left TTY and Right HEX split panes.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_terminal_text_pane(
         &mut self,
         pane: SelectionPane,
         total_vrows: usize,
         show_cursor: bool,
         max_hscroll: f32,
+        max_vscroll: f32,
         p: SerialPalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -948,6 +1163,63 @@ impl SerialWorkspace {
             None
         };
 
+        // Sleek draggable vertical scrollbar on the right edge when buffer overflows vertically
+        let vbar = if max_vscroll > 1.0 {
+            let track_h = (view_h - 12.0).max(40.0);
+            let total_h = view_h + max_vscroll;
+            let thumb_h = ((view_h / total_h) * track_h).clamp(26.0, track_h);
+            let max_thumb_y = (track_h - thumb_h).max(1.0);
+            let thumb_y = (vscroll_px / max_vscroll).clamp(0.0, 1.0) * max_thumb_y;
+
+            Some(
+                div()
+                    .id((pane_id, 998usize))
+                    .debug_selector(|| "term-vscrollbar".to_string())
+                    .w(px(10.))
+                    .h_full()
+                    .py_1()
+                    .flex()
+                    .justify_center()
+                    .bg(p.bg_app)
+                    .border_l_1()
+                    .border_color(p.border.opacity(0.45))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.term_vscroll_drag = Some(VScrollDrag {
+                                start_mouse_y: f32::from(ev.position.y),
+                                start_scroll_y: this.term_vscroll_px,
+                                track_height: max_thumb_y,
+                                max_scroll: max_vscroll,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(5.))
+                            .h_full()
+                            .rounded(px(3.))
+                            .bg(p.border.opacity(0.35))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(thumb_y))
+                                    .left_0()
+                                    .w(px(5.))
+                                    .h(px(thumb_h))
+                                    .rounded(px(3.))
+                                    .bg(p.text_muted.opacity(0.65)),
+                            ),
+                    ),
+            )
+        } else {
+            None
+        };
+
         v_flex()
             .id(pane_id)
             .debug_selector(move || pane_id.to_string())
@@ -970,14 +1242,32 @@ impl SerialWorkspace {
                 .absolute()
                 .inset_0(),
             )
-            // Left mouse down: focus terminal + start character-accurate drag selection
+            // Left mouse down: focus terminal + start character-accurate drag / double-click word / triple-click line selection
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     this.term_context_menu = None;
                     this.focus_terminal(window, cx);
                     let pos = this.point_to_term_pos(pane, ev.position);
-                    if ev.click_count >= 2 {
+                    if ev.click_count >= 3 {
+                        // Triple-click selects the entire logical line
+                        let line = match pane {
+                            SelectionPane::Tty => this.terminal_screen.line_at(pos.row, false),
+                            SelectionPane::Hex => this.terminal_screen.hex_line_at(pos.row),
+                        };
+                        this.terminal_selection = Some(TerminalSelection {
+                            pane,
+                            anchor: TermPos {
+                                row: pos.row,
+                                col: 0,
+                            },
+                            focus: TermPos {
+                                row: pos.row,
+                                col: line.chars().count(),
+                            },
+                        });
+                        this.terminal_selecting = false;
+                    } else if ev.click_count == 2 {
                         // Double-click selects word (or hex byte token) under cursor
                         let line = match pane {
                             SelectionPane::Tty => this.terminal_screen.line_at(pos.row, false),
@@ -1069,12 +1359,20 @@ impl SerialWorkspace {
                 cx.notify();
             }))
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .overflow_hidden()
-                    .child(rows_col),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(rows_col),
+                    )
+                    .children(vbar),
             )
             .children(hbar)
     }
@@ -1094,8 +1392,8 @@ impl SerialWorkspace {
             .and_then(|item| item.text())
             .is_some_and(|s| !s.is_empty());
         let vp = window.viewport_size();
-        let menu_w = px(152.0);
-        let menu_h = px(136.0);
+        let menu_w = px(176.0);
+        let menu_h = px(if has_selection { 216.0 } else { 142.0 });
         let x = menu
             .position
             .x
@@ -1159,18 +1457,64 @@ impl SerialWorkspace {
                                 this.term_context_menu = None;
                                 if let Some(sel) = this.selected_terminal_text() {
                                     cx.write_to_clipboard(ClipboardItem::new_string(sel));
-                                    this.set_status("Copied selection to clipboard.", false);
+                                    this.set_status(this.i18n().status_copied_selection(), false);
                                     cx.notify();
                                 } else if pane == SelectionPane::Hex {
                                     let hex = this.terminal_screen.export_all_hex();
                                     cx.write_to_clipboard(ClipboardItem::new_string(hex));
-                                    this.set_status("Copied HEX to clipboard.", false);
+                                    this.set_status(this.i18n().status_copied_hex(), false);
                                     cx.notify();
                                 } else {
                                     this.copy_all_logs(cx);
                                 }
                             })),
                     )
+                    .when(has_selection && pane == SelectionPane::Tty, |el| {
+                        el.child(
+                            Button::new("ctx-term-copy-hex")
+                                .debug_selector(|| "ctx-term-copy-hex".to_string())
+                                .xsmall()
+                                .ghost()
+                                .w_full()
+                                .justify_start()
+                                .icon(IconName::Copy)
+                                .label(t.copy_as_hex())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.term_context_menu = None;
+                                    this.copy_selection_as_hex(cx);
+                                })),
+                        )
+                    })
+                    .when(has_selection, |el| {
+                        el.child(
+                            Button::new("ctx-term-to-composer")
+                                .debug_selector(|| "ctx-term-to-composer".to_string())
+                                .xsmall()
+                                .ghost()
+                                .w_full()
+                                .justify_start()
+                                .icon(IconName::ArrowDown)
+                                .label(t.send_to_composer())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.term_context_menu = None;
+                                    this.send_selection_to_composer(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("ctx-term-find")
+                                .debug_selector(|| "ctx-term-find".to_string())
+                                .xsmall()
+                                .ghost()
+                                .w_full()
+                                .justify_start()
+                                .icon(IconName::Search)
+                                .label(t.find_selection())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.term_context_menu = None;
+                                    this.find_selected_text(window, cx);
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("ctx-term-paste")
                             .debug_selector(|| "ctx-term-paste".to_string())

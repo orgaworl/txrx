@@ -94,16 +94,28 @@ impl SerialWorkspace {
     }
 
     pub(super) fn sync_tx_validation_state(&mut self, raw: &str) {
-        self.tx_invalid = !raw.is_empty()
-            && build_tx_payload_encoded(
-                raw,
-                self.config.tx_mode,
-                self.config.encoding,
-                self.config.line_ending,
-                self.config.checksum,
-                self.config.unescape_ascii,
-            )
-            .is_err();
+        if raw.is_empty() {
+            self.tx_invalid = false;
+            self.tx_error_message = None;
+            return;
+        }
+        match build_tx_payload_encoded(
+            raw,
+            self.config.tx_mode,
+            self.config.encoding,
+            self.config.line_ending,
+            self.config.checksum,
+            self.config.unescape_ascii,
+        ) {
+            Ok(_) => {
+                self.tx_invalid = false;
+                self.tx_error_message = None;
+            }
+            Err(err) => {
+                self.tx_invalid = true;
+                self.tx_error_message = Some(err.to_string());
+            }
+        }
     }
 
     pub fn sync_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,6 +223,9 @@ impl SerialWorkspace {
         });
         self.quick_payload_input.update(cx, |i, cx| {
             i.set_placeholder(t.preset_payload_placeholder(), window, cx)
+        });
+        self.preset_search_input.update(cx, |i, cx| {
+            i.set_placeholder(t.preset_search_placeholder(), window, cx)
         });
         self.persist_config();
         cx.notify();
@@ -428,6 +443,7 @@ impl SerialWorkspace {
                 self.set_status(format!("{port_name}: {error}"), true);
             }
             IoEvent::Rx { bytes, timestamp } => {
+                self.rx_event_seq = self.rx_event_seq.wrapping_add(1);
                 if self.paused {
                     self.buffer_paused_terminal_chunk(ByteOrigin::Rx, &bytes);
                 } else {
@@ -599,6 +615,16 @@ impl SerialWorkspace {
 
         if let Some(logger) = &mut self.live_logger {
             let _ = logger.flush();
+        }
+
+        if self.window_size_dirty
+            && self
+                .last_window_resize_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(600))
+        {
+            self.window_size_dirty = false;
+            self.last_window_resize_at = None;
+            self.persist_config();
         }
 
         if dirty {
@@ -953,7 +979,7 @@ impl SerialWorkspace {
             self.log_buffer.is_empty()
         };
         if is_empty {
-            self.set_status("Log is empty.", true);
+            self.set_status(self.i18n().status_log_empty(), true);
             cx.notify();
             return;
         }
@@ -1169,12 +1195,12 @@ impl SerialWorkspace {
                     self.config.show_control_tokens,
                 )
             } else {
-                self.set_status("Empty.", true);
+                self.set_status(self.i18n().status_log_empty(), true);
                 cx.notify();
                 return;
             };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.set_status("Copied to clipboard.", false);
+        self.set_status(self.i18n().status_copied(), false);
         cx.notify();
     }
 }

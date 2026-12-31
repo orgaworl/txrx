@@ -1530,3 +1530,210 @@ async fn multi_tab_and_live_streaming_disk_log_workflow(cx: &mut TestAppContext)
 
     tab0.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
 }
+
+#[gpui::test]
+async fn commercial_ux_proportions_collapsible_sidebars_status_bar_scrollbar_and_presets_workflow(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        bind_workspace_keys(cx);
+    });
+
+    let mut cfg = WorkspaceConfig::default();
+    cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
+
+    let mut bench_slot: Option<Entity<TabWorkbench>> = None;
+    let window = cx
+        .update(|cx| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1240.), px(760.)));
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    let bench = cx.new(|cx| TabWorkbench::with_config(cfg, false, window, cx));
+                    bench_slot = Some(bench.clone());
+                    cx.new(|cx| Root::new(bench, window, cx))
+                },
+            )
+        })
+        .unwrap();
+
+    let bench = bench_slot.expect("tab workbench");
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+    let ws = bench.read_with(&vcx, |b, _| b.active_workspace());
+
+    // 1. Verify golden-ratio default column proportions at 1240x760 + dedicated Bottom Status Bar
+    let left_b = vcx.debug_bounds("col-left-config").unwrap();
+    let center_b = vcx.debug_bounds("col-center-terminal").unwrap();
+    let right_b = vcx.debug_bounds("col-right-presets").unwrap();
+    let status_b = vcx.debug_bounds("workspace-status-bar").unwrap();
+    assert_within_viewport("workspace-status-bar", status_b, 1240.0, 760.0);
+    assert!(
+        center_b.size.width >= px(680.),
+        "Center viewport should hold >=55% (~738px) at 1240px width, got: {:?}",
+        center_b.size.width
+    );
+    assert!(
+        left_b.bottom() <= status_b.top() + px(1.0)
+            && center_b.bottom() <= status_b.top() + px(1.0)
+            && right_b.bottom() <= status_b.top() + px(1.0),
+        "All three columns must sit cleanly above the dedicated Bottom Status Bar"
+    );
+
+    // 2. Verify collapsible Left & Right sidebars expand Center to full width, then restore
+    let tog_left = vcx.debug_bounds("btn-toggle-left-panel").unwrap();
+    vcx.simulate_click(tog_left.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!ws.read_with(&vcx, |w, _| w.config.show_left_panel));
+    let center_after_left = vcx.debug_bounds("col-center-terminal").unwrap();
+    assert!(
+        center_after_left.left() <= px(2.0)
+            && center_after_left.size.width > center_b.size.width + px(180.),
+        "Collapsing left panel should expand center to left edge: {center_after_left:?} vs {center_b:?}"
+    );
+
+    let tog_right = vcx.debug_bounds("btn-toggle-right-panel").unwrap();
+    vcx.simulate_click(tog_right.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!ws.read_with(&vcx, |w, _| w.config.show_right_panel));
+    let center_full = vcx.debug_bounds("col-center-terminal").unwrap();
+    assert!(
+        center_full.size.width >= px(1220.),
+        "Collapsing both sidebars should expand center to full viewport width: {center_full:?}"
+    );
+
+    // Open Settings -> General -> Reset Panels & Widths restores both sidebars
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.show_settings = true;
+        w.settings_tab = txrx::app::SettingsTab::General;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let reset_layout_btn = vcx.debug_bounds("btn-reset-layout").unwrap();
+    vcx.simulate_click(reset_layout_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| w.config.show_left_panel
+        && w.config.show_right_panel));
+    let center_restored = vcx.debug_bounds("col-center-terminal").unwrap();
+    assert!(
+        center_restored.left() >= px(200.) && center_restored.size.width < px(860.),
+        "Resetting workspace layout must restore both sidebars around center: {center_restored:?}"
+    );
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.show_settings = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+
+    // 3. Verify guided Empty State "Try Virtual Loopback" CTA connects cleanly
+    let loopback_cta = vcx
+        .debug_bounds("btn-empty-loopback")
+        .expect("Empty state Try Virtual Loopback button");
+    vcx.simulate_click(loopback_cta.center(), Modifiers::none());
+    for _ in 0..150 {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+        if ws.read_with(&vcx, |w, _| w.connection == ConnectionState::Connected) {
+            break;
+        }
+    }
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.connection.clone()),
+        ConnectionState::Connected
+    );
+
+    // 4. Verify vertical scrollbar + floating Jump to Bottom button + Case-Sensitive search toggle
+    ws.update_in(&mut vcx, |w, _, cx| {
+        for i in 0..60 {
+            let line = format!("Line_{i:02}_Alpha alpha\r\n");
+            w.terminal_screen
+                .feed_bytes(line.as_bytes(), CharEncoding::Utf8);
+        }
+        w.term_stick_to_bottom = false;
+        w.term_vscroll_px = 0.0;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("term-vscrollbar").is_some(),
+        "Terminal vertical scrollbar must appear when content overflows vertically"
+    );
+    let jump_btn = vcx
+        .debug_bounds("btn-jump-bottom")
+        .expect("Floating Jump to Bottom button when scrolled away from bottom");
+    vcx.simulate_click(jump_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| w.term_stick_to_bottom
+        && w.term_vscroll_px > 100.0));
+
+    // Case-sensitive search distinguishes "Alpha" vs "alpha"
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.open_search_bar(window, cx);
+        w.search_input
+            .update(cx, |i, cx| i.set_value("Alpha", window, cx));
+    });
+    vcx.run_until_parked();
+    let insensitive_hits = ws.read_with(&vcx, |w, _| w.search_match_count());
+    let case_btn = vcx.debug_bounds("btn-search-case").unwrap();
+    vcx.simulate_click(case_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let sensitive_hits = ws.read_with(&vcx, |w, _| w.search_match_count());
+    assert_eq!(
+        insensitive_hits,
+        sensitive_hits * 2,
+        "Case-sensitive search should match half as many occurrences of 'Alpha' vs 'Alpha alpha'"
+    );
+
+    // 5. Verify Preset Duplicate, Delete, and Status Bar Undo restore
+    let orig_preset_count = ws.read_with(&vcx, |w, _| w.config.quick_commands.len());
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.duplicate_preset(0, cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.quick_commands.len()),
+        orig_preset_count + 1
+    );
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.move_preset(0, 1, cx);
+    });
+    vcx.run_until_parked();
+    assert!(ws.read_with(&vcx, |w, _| {
+        w.config.quick_commands[0].name.ends_with("(2)")
+    }));
+
+    ws.update_in(&mut vcx, |w, _, cx| {
+        w.config.quick_commands.remove(0);
+        w.last_deleted_preset = Some((0, txrx::config::QuickCommand::default()));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let undo_btn = vcx
+        .debug_bounds("btn-undo-preset-del")
+        .expect("Undo button should appear in status bar after preset deletion");
+    vcx.simulate_click(undo_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, _| w.config.quick_commands.len()),
+        orig_preset_count + 1
+    );
+
+    // 6. Verify clear_input_after_send clears composer after manual send
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.config.clear_input_after_send = true;
+        w.set_tx_text("AT", window, cx);
+        w.transmit_composer_payload(cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        ws.read_with(&vcx, |w, cx| w.tx_input.read(cx).value().to_string()),
+        ""
+    );
+
+    ws.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
+}
