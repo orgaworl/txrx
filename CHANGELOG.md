@@ -4,6 +4,14 @@ All notable changes to `txrx` are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+- Migrated the UI framework to unified `gpui-kit 1.2.0` (`gpui 0.3.0`) with native shadcn/ui Neutral surfaces and crisp blue primary accents across Light, Dark, Nord, and One Dark palettes.
+- Adopted native GPUI Kit composite widgets: curved folder `TabBar`, `StatusBar`, `InputGroup` port/baud selectors, `Empty` states, `Tag` badges, `Kbd` shortcut chips, and `Separator` dividers.
+- Redesigned the manual TX composer into a unified elevated card with integrated toolbar and borderless auto-growing multi-line `Textarea`.
+- Redesigned Settings into a two-pane macOS/Zed-style window with vertical icon navigation and grouped setting cards.
+- Converted keyword log search into a floating top-right viewport overlay that never shifts terminal layout, and trimmed redundant empty-state and status-bar text.
+
 ## [0.2.1] - 2026-12-31
 
 - Refined workspace proportions with a dedicated bottom status bar and collapsible sidebars that persist layout state.
