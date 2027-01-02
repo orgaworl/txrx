@@ -11,6 +11,7 @@ use crate::theme::SerialPalette;
 use crate::updater::UpdateStatus;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::{
@@ -306,18 +307,13 @@ impl Render for TabWorkbench {
             self.tab_rx_seen[self.active_idx] = active_tab.read(cx).rx_event_seq;
         }
 
-        let mut tab_strip = h_flex()
-            .id("workbench-tab-bar")
-            .debug_selector(|| "workbench-tab-bar".to_string())
-            .w_full()
-            .h(rems(1.85))
-            .px_2()
-            .gap_1()
-            .items_center()
-            .bg(p.bg_header)
-            .border_b_1()
-            .border_color(p.border)
-            .overflow_x_hidden();
+        let mut tab_bar = TabBar::new("workbench-tab-bar")
+            .folder()
+            .small()
+            .selected_index(self.active_idx)
+            .on_click(cx.listener(|this, &idx: &usize, window, cx| {
+                this.select_tab(idx, window, cx);
+            }));
 
         for (idx, tab) in self.tabs.iter().enumerate() {
             let is_active = idx == self.active_idx;
@@ -346,174 +342,150 @@ impl Render for TabWorkbench {
                 format!("{short_name} · {baud_rate}")
             };
 
-            tab_strip = tab_strip.child(
-                h_flex()
-                    .id(("workbench-tab", idx))
-                    .debug_selector(move || format!("tab-session-{idx}"))
-                    .relative()
-                    .h(rems(1.42))
-                    .px_2()
-                    .gap_1p5()
-                    .items_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(if is_active {
-                        p.border
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .bg(if is_active { p.bg_app } else { p.bg_header })
-                    .when(is_active, |el| el.shadow_2xs())
-                    .hover(|s| s.bg(if is_active { p.bg_app } else { p.bg_hover }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                            if ev.click_count >= 2 {
-                                this.select_tab(idx, window, cx);
-                                this.begin_rename_tab(idx, window, cx);
-                            } else {
-                                this.select_tab(idx, window, cx);
+            let mut session_tab = Tab::new()
+                .debug_selector(move || format!("tab-session-{idx}"))
+                .prefix(div().size(px(6.)).rounded_full().bg(dot_color))
+                .child(if is_renaming {
+                    div()
+                        .w(rems(8.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                            if ev.keystroke.key == "enter" {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                                this.commit_rename_tab(window, cx);
+                            } else if ev.keystroke.key == "escape" {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                                this.renaming_tab_idx = None;
+                                this.focus_active_tab(window, cx);
+                                cx.notify();
                             }
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, window, cx| {
-                            this.close_tab(idx, window, cx);
-                        }),
-                    )
-                    .when(is_active, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left_1()
-                                .right_1()
-                                .bottom_0()
-                                .h(px(2.))
-                                .rounded(px(1.))
-                                .bg(p.primary),
-                        )
-                    })
-                    .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
-                    .child(if is_renaming {
-                        div()
-                            .w(rems(8.0))
-                            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                                if ev.keystroke.key == "enter" {
+                        }))
+                        .child(Input::new(&self.tab_rename_input).xsmall())
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                if ev.click_count >= 2 {
                                     cx.stop_propagation();
-                                    window.prevent_default();
-                                    this.commit_rename_tab(window, cx);
-                                } else if ev.keystroke.key == "escape" {
-                                    cx.stop_propagation();
-                                    window.prevent_default();
-                                    this.renaming_tab_idx = None;
-                                    this.focus_active_tab(window, cx);
-                                    cx.notify();
+                                    this.select_tab(idx, window, cx);
+                                    this.begin_rename_tab(idx, window, cx);
                                 }
-                            }))
-                            .child(Input::new(&self.tab_rename_input).xsmall())
-                            .into_any_element()
-                    } else {
-                        div()
-                            .max_w(rems(11.5))
-                            .truncate()
-                            .text_size(rems(0.7))
-                            .font_weight(if is_active {
-                                gpui_kit::FontWeight::MEDIUM
-                            } else {
-                                gpui_kit::FontWeight::NORMAL
-                            })
-                            .text_color(if is_active {
-                                p.text_primary
-                            } else {
-                                p.text_secondary
-                            })
-                            .child(title)
-                            .into_any_element()
-                    })
-                    .when(has_unread, |el| {
-                        el.child(div().size(px(5.)).rounded(px(3.)).bg(p.primary))
-                    })
-                    .when(is_recording, |el| {
-                        el.child(div().size(px(5.)).rounded(px(3.)).bg(p.danger))
-                    })
-                    .when(tab_count > 1 && !is_renaming, |el| {
-                        el.child(
-                            div()
-                                .id(("tab-close-btn", idx))
-                                .debug_selector(move || format!("btn-close-tab-{idx}"))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(14.))
-                                .rounded(px(3.))
-                                .hover(|s| s.bg(p.bg_hover))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_tab(idx, window, cx);
-                                    }),
-                                )
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(px(10.))
-                                        .text_color(p.text_muted),
-                                ),
+                            }),
                         )
-                    }),
-            );
-        }
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(idx, window, cx);
+                            }),
+                        )
+                        .child(div().max_w(rems(11.5)).truncate().child(title))
+                        .when(has_unread, |el| {
+                            el.child(div().size(px(5.)).rounded_full().bg(p.primary))
+                        })
+                        .when(is_recording, |el| {
+                            el.child(div().size(px(5.)).rounded_full().bg(p.danger))
+                        })
+                        .into_any_element()
+                });
 
-        tab_strip = tab_strip.child(
-            Button::new("btn-new-tab")
-                .debug_selector(|| "btn-new-tab".to_string())
-                .xsmall()
-                .compact()
-                .ghost()
-                .icon(IconName::Plus)
-                .tooltip_with_action(t.tip_new_tab(), &NewTab, None)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.add_tab(window, cx);
-                })),
-        );
+            if tab_count > 1 && !is_renaming {
+                session_tab = session_tab.suffix(
+                    div()
+                        .id(("tab-close-btn", idx))
+                        .debug_selector(move || format!("btn-close-tab-{idx}"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(14.))
+                        .rounded(px(3.))
+                        .hover(|s| s.bg(p.bg_hover))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(idx, window, cx);
+                            }),
+                        )
+                        .child(
+                            Icon::new(IconName::Close)
+                                .size(px(10.))
+                                .text_color(p.text_muted),
+                        ),
+                );
+            }
+
+            tab_bar = tab_bar.child(session_tab);
+        }
 
         let update_pill = match &active.read(cx).update_status {
             UpdateStatus::Available(info) => Some((format!("↑ {}", info.tag_name), p.primary)),
             UpdateStatus::ReadyToRestart { tag, .. } => Some((format!("↻ {tag}"), p.success)),
             _ => None,
         };
-        if let Some((badge_text, badge_color)) = update_pill {
-            tab_strip = tab_strip.child(div().flex_1()).child(
-                div()
-                    .id("btn-tab-update-badge")
-                    .debug_selector(|| "btn-tab-update-badge".to_string())
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            let ws = this.active_workspace();
-                            ws.update(cx, |w, cx| {
-                                w.show_settings = true;
-                                w.settings_tab = SettingsTab::About;
-                                w.recording_shortcut = None;
-                                cx.notify();
-                            });
-                        }),
-                    )
-                    .child(
-                        Tag::custom(
-                            badge_color.opacity(0.14),
-                            badge_color,
-                            badge_color.opacity(0.35),
-                        )
+
+        tab_bar = tab_bar.suffix(
+            h_flex()
+                .flex_1()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_1()
+                .child(
+                    Button::new("btn-new-tab")
+                        .debug_selector(|| "btn-new-tab".to_string())
                         .xsmall()
-                        .rounded_full()
-                        .child(badge_text),
-                    ),
-            );
-        }
+                        .compact()
+                        .ghost()
+                        .icon(IconName::Plus)
+                        .tooltip_with_action(t.tip_new_tab(), &NewTab, None)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.add_tab(window, cx);
+                        })),
+                )
+                .when_some(update_pill, |el, (badge_text, badge_color)| {
+                    el.child(
+                        div()
+                            .id("btn-tab-update-badge")
+                            .debug_selector(|| "btn-tab-update-badge".to_string())
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    let ws = this.active_workspace();
+                                    ws.update(cx, |w, cx| {
+                                        w.show_settings = true;
+                                        w.settings_tab = SettingsTab::About;
+                                        w.recording_shortcut = None;
+                                        cx.notify();
+                                    });
+                                }),
+                            )
+                            .child(
+                                Tag::custom(
+                                    badge_color.opacity(0.14),
+                                    badge_color,
+                                    badge_color.opacity(0.35),
+                                )
+                                .xsmall()
+                                .rounded_full()
+                                .child(badge_text),
+                            ),
+                    )
+                }),
+        );
+
+        let tab_strip = div()
+            .id("workbench-tab-bar-wrap")
+            .debug_selector(|| "workbench-tab-bar".to_string())
+            .w_full()
+            .child(tab_bar);
 
         v_flex()
             .size_full()

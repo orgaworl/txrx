@@ -5,6 +5,9 @@ use crate::config::QuickCommand;
 use crate::protocol::{ChecksumAlgo, LineEnding, TxMode};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::empty::{
+    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -38,11 +41,16 @@ impl SerialWorkspace {
 
         if self.config.quick_commands.is_empty() {
             list = list.child(
-                div()
-                    .p_3()
-                    .text_xs()
-                    .text_color(p.text_muted)
-                    .child(t.empty_presets()),
+                Empty::new().p_3().header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::Inbox).text_color(p.text_muted)),
+                        )
+                        .title(EmptyTitle::new().child(t.presets_title()))
+                        .description(EmptyDescription::new().child(t.empty_presets())),
+                ),
             );
         }
 
@@ -312,10 +320,10 @@ impl SerialWorkspace {
                     let cmd_for_load = cmd.clone();
                     div()
                         .id(("preset-payload-load", idx))
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded(px(3.))
-                        .bg(p.bg_panel)
+                        .px_2()
+                        .py_1()
+                        .rounded(px(5.))
+                        .bg(p.bg_muted)
                         .border_1()
                         .border_color(gpui_kit::transparent_black())
                         .hover(move |s| s.border_color(p.border).bg(p.bg_hover))

@@ -6,7 +6,10 @@ use crate::framing::EntryKind;
 use crate::protocol::{DisplayMode, format_hex_upper, format_text_encoded};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{IconName, Sizable, h_flex};
+use gpui_kit::component::empty::{
+    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
+use gpui_kit::component::{Icon, IconName, Sizable, h_flex};
 use gpui_kit::{
     ClipboardItem, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px, rems, uniform_list,
@@ -37,9 +40,21 @@ impl SerialWorkspace {
                 .items_center()
                 .justify_center()
                 .bg(p.bg_app)
-                .text_size(px(12.))
-                .text_color(p.text_muted)
-                .child(hint);
+                .child(
+                    Empty::new().header(
+                        EmptyHeader::new()
+                            .media(
+                                EmptyMedia::new()
+                                    .with_variant(EmptyMediaVariant::Icon)
+                                    .child(
+                                        Icon::new(IconName::SquareTerminal)
+                                            .text_color(p.text_muted),
+                                    ),
+                            )
+                            .title(EmptyTitle::new().child(t.mode_direct()))
+                            .description(EmptyDescription::new().child(hint)),
+                    ),
+                );
         }
 
         let show_ts = self.config.show_timestamps;

@@ -13,7 +13,7 @@ use crate::protocol::{CharEncoding, DisplayMode};
 use crate::theme::{SerialPalette, platform_mono_font};
 use crate::ui_widgets::signal_pill;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -118,7 +118,7 @@ impl SerialWorkspace {
                                     .xsmall()
                                     .compact()
                                     .ghost()
-                                    .icon(IconName::Redo2)
+                                    .icon(IconName::RefreshCw)
                                     .tooltip_with_action(
                                         t.tip_refresh_ports(),
                                         &RefreshPortList,
@@ -193,79 +193,83 @@ impl SerialWorkspace {
                     .py_2()
                     .gap_1p5()
                     .text_xs()
-                    // 1. Port Combo
+                    // 1. Port Combo (Unified GPUI Kit InputGroup)
                     .child(
                         v_flex()
                             .gap_1()
                             .child(div().text_color(p.text_secondary).child(t.port_label()))
                             .child(
-                                h_flex()
-                                    .gap_1()
-                                    .child(
-                                        h_flex().flex_1().min_w_0().child(
-                                            Input::new(&self.port_input)
-                                                .flex_1()
-                                                .w_full()
-                                                .xsmall()
-                                                .disabled(busy),
-                                        ),
-                                    )
-                                    .child(
-                                        div().relative().child(
-                                            Button::new("port-trigger")
-                                                .debug_selector(|| "port-trigger".to_string())
-                                                .xsmall()
-                                                .compact()
-                                                .outline()
-                                                .icon(IconName::ChevronDown)
-                                                .disabled(busy)
-                                                .dropdown_menu({
-                                                    let ws = ws.clone();
-                                                    move |mut menu, _, _| {
-                                                        menu = menu
-                                                            .scrollable(true)
-                                                            .max_h(px(280.))
-                                                            .min_w(px(230.));
-                                                        for entry in &ports_snapshot {
-                                                            let port_name = entry.name.clone();
-                                                            let checked = port_name == current_port;
-                                                            let label = if entry.subtitle.is_empty()
-                                                            {
-                                                                port_name.clone()
-                                                            } else {
-                                                                format!(
-                                                                    "{port_name}  ({})",
-                                                                    entry.subtitle
-                                                                )
-                                                            };
-                                                            let ws_item = ws.clone();
-                                                            menu = menu.item(
-                                                                PopupMenuItem::new(label)
-                                                                    .checked(checked)
-                                                                    .on_click(
-                                                                        move |_, window, app| {
-                                                                            let _ = ws_item.update(
-                                                                                app,
-                                                                                |this, cx| {
-                                                                                    this.set_port_name(
-                                                                                        port_name.clone(),
-                                                                                        window,
-                                                                                        cx,
+                                InputGroup::new("port-input-group")
+                                    .xsmall()
+                                    .bg(p.bg_app)
+                                    .disabled(busy)
+                                    .input(Input::new(&self.port_input))
+                                    .addon(
+                                        InputGroupAddon::new("port-dd-addon")
+                                            .align(InputGroupAddonAlignment::InlineEnd)
+                                            .child(
+                                                div().relative().child(
+                                                    Button::new("port-trigger")
+                                                        .debug_selector(|| {
+                                                            "port-trigger".to_string()
+                                                        })
+                                                        .xsmall()
+                                                        .compact()
+                                                        .ghost()
+                                                        .icon(IconName::ChevronsUpDown)
+                                                        .disabled(busy)
+                                                        .dropdown_menu({
+                                                            let ws = ws.clone();
+                                                            move |mut menu, _, _| {
+                                                                menu = menu
+                                                                    .scrollable(true)
+                                                                    .max_h(px(280.))
+                                                                    .min_w(px(230.));
+                                                                for entry in &ports_snapshot {
+                                                                    let port_name =
+                                                                        entry.name.clone();
+                                                                    let checked =
+                                                                        port_name == current_port;
+                                                                    let label = if entry
+                                                                        .subtitle
+                                                                        .is_empty()
+                                                                    {
+                                                                        port_name.clone()
+                                                                    } else {
+                                                                        format!(
+                                                                            "{port_name}  ({})",
+                                                                            entry.subtitle
+                                                                        )
+                                                                    };
+                                                                    let ws_item = ws.clone();
+                                                                    menu = menu.item(
+                                                                        PopupMenuItem::new(label)
+                                                                            .checked(checked)
+                                                                            .on_click(
+                                                                                move |_, window, app| {
+                                                                                    let _ = ws_item.update(
+                                                                                        app,
+                                                                                        |this, cx| {
+                                                                                            this.set_port_name(
+                                                                                                port_name.clone(),
+                                                                                                window,
+                                                                                                cx,
+                                                                                            );
+                                                                                        },
                                                                                     );
                                                                                 },
-                                                                            );
-                                                                        },
-                                                                    ),
-                                                            );
-                                                        }
-                                                        menu
-                                                    }
-                                                }),
-                                        ),
+                                                                            ),
+                                                                    );
+                                                                }
+                                                                menu
+                                                            }
+                                                        }),
+                                                ),
+                                            ),
                                     ),
                             ),
                     )
-                    // 2. Baud Rate Combo
+                    // 2. Baud Rate Combo (Unified GPUI Kit InputGroup)
                     .child(
                         h_flex()
                             .justify_between()
@@ -273,58 +277,72 @@ impl SerialWorkspace {
                             .gap_1()
                             .child(div().text_color(p.text_secondary).child(t.baud_label()))
                             .child(
-                                h_flex()
-                                    .gap_1()
-                                    .child(
-                                        div().w(rems(6.6)).child(
-                                            Input::new(&self.baud_input)
-                                                .xsmall()
-                                                .disabled(busy)
-                                                .when(self.baud_invalid, |el| {
-                                                    el.border_color(p.danger)
-                                                }),
+                                div().w(rems(8.2)).child(
+                                    InputGroup::new("baud-input-group")
+                                        .xsmall()
+                                        .bg(p.bg_app)
+                                        .disabled(busy)
+                                        .invalid(self.baud_invalid)
+                                        .input(Input::new(&self.baud_input))
+                                        .addon(
+                                            InputGroupAddon::new("baud-dd-addon")
+                                                .align(InputGroupAddonAlignment::InlineEnd)
+                                                .child(
+                                                    div().relative().child(
+                                                        Button::new("baud-trigger")
+                                                            .debug_selector(|| {
+                                                                "baud-trigger".to_string()
+                                                            })
+                                                            .xsmall()
+                                                            .compact()
+                                                            .ghost()
+                                                            .icon(IconName::ChevronsUpDown)
+                                                            .disabled(busy)
+                                                            .dropdown_menu({
+                                                                let ws = ws.clone();
+                                                                move |mut menu, _, _| {
+                                                                    menu = menu
+                                                                        .scrollable(true)
+                                                                        .max_h(px(260.))
+                                                                        .min_w(px(128.));
+                                                                    for rate in BAUD_RATE_PRESETS {
+                                                                        let ws_item = ws.clone();
+                                                                        menu = menu.item(
+                                                                            PopupMenuItem::new(
+                                                                                format!(
+                                                                                    "{rate} bps"
+                                                                                ),
+                                                                            )
+                                                                            .checked(
+                                                                                rate == current_baud,
+                                                                            )
+                                                                            .on_click(
+                                                                                move |_,
+                                                                                      window,
+                                                                                      app| {
+                                                                                    let _ = ws_item
+                                                                                        .update(
+                                                                                            app,
+                                                                                            |this,
+                                                                                             cx| {
+                                                                                                this.set_baud_rate(
+                                                                                                    rate,
+                                                                                                    window,
+                                                                                                    cx,
+                                                                                                );
+                                                                                            },
+                                                                                        );
+                                                                                },
+                                                                            ),
+                                                                        );
+                                                                    }
+                                                                    menu
+                                                                }
+                                                            }),
+                                                    ),
+                                                ),
                                         ),
-                                    )
-                                    .child(
-                                        div().relative().child(
-                                            Button::new("baud-trigger")
-                                                .debug_selector(|| "baud-trigger".to_string())
-                                                .xsmall()
-                                                .compact()
-                                                .outline()
-                                                .icon(IconName::ChevronDown)
-                                                .disabled(busy)
-                                                .dropdown_menu({
-                                                    let ws = ws.clone();
-                                                    move |mut menu, _, _| {
-                                                        menu = menu
-                                                            .scrollable(true)
-                                                            .max_h(px(260.))
-                                                            .min_w(px(128.));
-                                                        for rate in BAUD_RATE_PRESETS {
-                                                            let ws_item = ws.clone();
-                                                            menu = menu.item(
-                                                                PopupMenuItem::new(format!(
-                                                                    "{rate} bps"
-                                                                ))
-                                                                .checked(rate == current_baud)
-                                                                .on_click(move |_, window, app| {
-                                                                    let _ = ws_item.update(
-                                                                        app,
-                                                                        |this, cx| {
-                                                                            this.set_baud_rate(
-                                                                                rate, window, cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                }),
-                                                            );
-                                                        }
-                                                        menu
-                                                    }
-                                                }),
-                                        ),
-                                    ),
+                                ),
                             ),
                     )
                     // 3. Data Bits (5 / 6 / 7 / 8)
@@ -522,16 +540,20 @@ impl SerialWorkspace {
                     )
                     // 9. Full-width Open / Close Port Primary Button
                     .child(div().pt_1().w_full().child(open_btn))
-                    // 10. Modem Lines Section (DTR / RTS / BREAK + live CTS / DSR)
+                    // 10. Modem Lines Section Card (DTR / RTS / BREAK + live CTS / DSR)
                     .child(
                         v_flex()
-                            .pt_2()
+                            .w_full()
+                            .p_2()
                             .gap_1p5()
-                            .border_t_1()
+                            .rounded(px(8.))
+                            .bg(p.bg_app)
+                            .border_1()
                             .border_color(p.border)
+                            .shadow_2xs()
                             .child(
                                 div()
-                                    .text_size(rems(0.68))
+                                    .text_size(rems(0.66))
                                     .text_color(p.text_muted)
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(t.pins_section_title()),
@@ -585,17 +607,20 @@ impl SerialWorkspace {
                                     ),
                             ),
                     )
-                    // 11. Terminal & View Settings Section
+                    // 11. Terminal & View Settings Card
                     .child(
                         v_flex()
                             .w_full()
-                            .pt_1p5()
+                            .p_2()
                             .gap_1p5()
-                            .border_t_1()
+                            .rounded(px(8.))
+                            .bg(p.bg_app)
+                            .border_1()
                             .border_color(p.border)
+                            .shadow_2xs()
                             .child(
                                 div()
-                                    .text_size(rems(0.68))
+                                    .text_size(rems(0.66))
                                     .text_color(p.text_muted)
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(t.view_section_title()),

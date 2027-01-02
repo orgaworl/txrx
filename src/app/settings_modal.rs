@@ -9,6 +9,7 @@ use crate::i18n::UiLang;
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::separator::Separator;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
@@ -87,258 +88,292 @@ impl SerialWorkspace {
                 .p_4()
                 .gap_3()
                 .text_xs()
-                // 1. Theme Mode: [Follow System | Light | Dark]
+                // Card 1: Theme Mode, Color Palette & Language
                 .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.theme_mode_label()),
-                        )
-                        .child(
-                            TabBar::new("set-theme-mode")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(match theme_mode {
-                                    ThemeMode::System => 0,
-                                    ThemeMode::Light => 1,
-                                    ThemeMode::Dark => 2,
-                                })
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-set-system".to_string())
-                                        .label(t.theme_system()),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-set-light".to_string())
-                                        .label(t.theme_light()),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-set-dark".to_string())
-                                        .label(t.theme_dark()),
-                                )
-                                .on_click(cx.listener(|this, &ix: &usize, window, cx| {
-                                    let mode = match ix {
-                                        0 => ThemeMode::System,
-                                        2 => ThemeMode::Dark,
-                                        _ => ThemeMode::Light,
-                                    };
-                                    this.set_theme_mode(mode, window, cx);
-                                })),
-                        ),
-                )
-                // 2. Color Palette: [Default | Nord | One Dark] (orthogonal 2x3 with Appearance)
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
+                    v_flex()
+                        .rounded(px(8.))
+                        .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(p.border)
+                        .px_3()
+                        .py_2p5()
+                        .gap_2p5()
+                        // 1. Theme Mode: [Follow System | Light | Dark]
                         .child(
                             h_flex()
-                                .gap_2()
+                                .justify_between()
                                 .items_center()
                                 .child(
                                     div()
                                         .text_color(p.text_primary)
                                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                        .child(t.color_palette_label()),
+                                        .child(t.theme_mode_label()),
+                                )
+                                .child(
+                                    TabBar::new("set-theme-mode")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(match theme_mode {
+                                            ThemeMode::System => 0,
+                                            ThemeMode::Light => 1,
+                                            ThemeMode::Dark => 2,
+                                        })
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| "btn-set-system".to_string())
+                                                .label(t.theme_system()),
+                                        )
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| "btn-set-light".to_string())
+                                                .label(t.theme_light()),
+                                        )
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| "btn-set-dark".to_string())
+                                                .label(t.theme_dark()),
+                                        )
+                                        .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                            let mode = match ix {
+                                                0 => ThemeMode::System,
+                                                2 => ThemeMode::Dark,
+                                                _ => ThemeMode::Light,
+                                            };
+                                            this.set_theme_mode(mode, window, cx);
+                                        })),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        // 2. Color Palette: [Default | Nord | One Dark]
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_color(p.text_primary)
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                .child(t.color_palette_label()),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .size(px(8.))
+                                                        .rounded(px(4.))
+                                                        .border_1()
+                                                        .border_color(p.border)
+                                                        .bg(sw0),
+                                                )
+                                                .child(div().size(px(8.)).rounded(px(4.)).bg(sw1))
+                                                .child(div().size(px(8.)).rounded(px(4.)).bg(sw2)),
+                                        ),
+                                )
+                                .child(
+                                    TabBar::new("set-color-palette")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(match palette {
+                                            ThemePalette::Default => 0,
+                                            ThemePalette::Nord => 1,
+                                            ThemePalette::OneDark => 2,
+                                        })
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| {
+                                                    "btn-palette-default".to_string()
+                                                })
+                                                .label(t.palette_default()),
+                                        )
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| "btn-palette-nord".to_string())
+                                                .label(ThemePalette::Nord.label()),
+                                        )
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| {
+                                                    "btn-palette-onedark".to_string()
+                                                })
+                                                .label(ThemePalette::OneDark.label()),
+                                        )
+                                        .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                            let next = match ix {
+                                                1 => ThemePalette::Nord,
+                                                2 => ThemePalette::OneDark,
+                                                _ => ThemePalette::Default,
+                                            };
+                                            this.set_theme_palette(next, window, cx);
+                                        })),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        // 3. Language: [Follow System | 中文 | EN]
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .child(t.language_label()),
+                                )
+                                .child(
+                                    TabBar::new("set-lang-grp")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(match lang {
+                                            UiLang::System => 0,
+                                            UiLang::Zh => 1,
+                                            UiLang::En => 2,
+                                        })
+                                        .child(
+                                            Tab::new()
+                                                .debug_selector(|| "btn-lang-system".to_string())
+                                                .label(t.theme_system()),
+                                        )
+                                        .child(Tab::new().label("中文"))
+                                        .child(Tab::new().label("EN"))
+                                        .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                            let next = match ix {
+                                                0 => UiLang::System,
+                                                2 => UiLang::En,
+                                                _ => UiLang::Zh,
+                                            };
+                                            this.set_language(next, window, cx);
+                                        })),
+                                ),
+                        ),
+                )
+                // Card 2: UI Scale & Terminal Typography
+                .child(
+                    v_flex()
+                        .rounded(px(8.))
+                        .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(p.border)
+                        .px_3()
+                        .py_2p5()
+                        .gap_2p5()
+                        // 4. Global UI Scale (80%..150%, step 5%; click percentage to reset to 100%)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .child(t.ui_scale_label()),
                                 )
                                 .child(
                                     h_flex()
                                         .gap_1()
                                         .items_center()
                                         .child(
-                                            div()
-                                                .size(px(8.))
-                                                .rounded(px(4.))
-                                                .border_1()
-                                                .border_color(p.border)
-                                                .bg(sw0),
+                                            Button::new("btn-scale-dec")
+                                                .debug_selector(|| "btn-scale-dec".to_string())
+                                                .xsmall()
+                                                .compact()
+                                                .outline()
+                                                .label("-")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let next = this
+                                                        .config
+                                                        .ui_scale_percent
+                                                        .saturating_sub(5);
+                                                    this.set_ui_scale_percent(next, window, cx);
+                                                })),
                                         )
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(sw1))
-                                        .child(div().size(px(8.)).rounded(px(4.)).bg(sw2)),
+                                        .child(
+                                            Button::new("btn-scale-reset")
+                                                .debug_selector(|| "btn-scale-reset".to_string())
+                                                .xsmall()
+                                                .compact()
+                                                .ghost()
+                                                .label(format!("{ui_scale_pct}%"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.set_ui_scale_percent(100, window, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("btn-scale-inc")
+                                                .debug_selector(|| "btn-scale-inc".to_string())
+                                                .xsmall()
+                                                .compact()
+                                                .outline()
+                                                .label("+")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let next = this
+                                                        .config
+                                                        .ui_scale_percent
+                                                        .saturating_add(5);
+                                                    this.set_ui_scale_percent(next, window, cx);
+                                                })),
+                                        ),
                                 ),
                         )
-                        .child(
-                            TabBar::new("set-color-palette")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(match palette {
-                                    ThemePalette::Default => 0,
-                                    ThemePalette::Nord => 1,
-                                    ThemePalette::OneDark => 2,
-                                })
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-palette-default".to_string())
-                                        .label(t.palette_default()),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-palette-nord".to_string())
-                                        .label(ThemePalette::Nord.label()),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-palette-onedark".to_string())
-                                        .label(ThemePalette::OneDark.label()),
-                                )
-                                .on_click(cx.listener(|this, &ix: &usize, window, cx| {
-                                    let next = match ix {
-                                        1 => ThemePalette::Nord,
-                                        2 => ThemePalette::OneDark,
-                                        _ => ThemePalette::Default,
-                                    };
-                                    this.set_theme_palette(next, window, cx);
-                                })),
-                        ),
-                )
-                // 3. Language: [Follow System | 中文 | EN]
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.language_label()),
-                        )
-                        .child(
-                            TabBar::new("set-lang-grp")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(match lang {
-                                    UiLang::System => 0,
-                                    UiLang::Zh => 1,
-                                    UiLang::En => 2,
-                                })
-                                .child(
-                                    Tab::new()
-                                        .debug_selector(|| "btn-lang-system".to_string())
-                                        .label(t.theme_system()),
-                                )
-                                .child(Tab::new().label("中文"))
-                                .child(Tab::new().label("EN"))
-                                .on_click(cx.listener(|this, &ix: &usize, window, cx| {
-                                    let next = match ix {
-                                        0 => UiLang::System,
-                                        2 => UiLang::En,
-                                        _ => UiLang::Zh,
-                                    };
-                                    this.set_language(next, window, cx);
-                                })),
-                        ),
-                )
-                // 4. Global UI Scale (80%..150%, step 5%; click percentage to reset to 100%)
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.ui_scale_label()),
-                        )
+                        .child(Separator::horizontal())
+                        // 5. Terminal Font Size (10..18 px, also Ctrl/Cmd +/-/0)
                         .child(
                             h_flex()
-                                .gap_1()
+                                .justify_between()
                                 .items_center()
-                                .child(
-                                    Button::new("btn-scale-dec")
-                                        .debug_selector(|| "btn-scale-dec".to_string())
-                                        .xsmall()
-                                        .compact()
-                                        .outline()
-                                        .label("-")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            let next =
-                                                this.config.ui_scale_percent.saturating_sub(5);
-                                            this.set_ui_scale_percent(next, window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("btn-scale-reset")
-                                        .debug_selector(|| "btn-scale-reset".to_string())
-                                        .xsmall()
-                                        .compact()
-                                        .ghost()
-                                        .label(format!("{ui_scale_pct}%"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_ui_scale_percent(100, window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("btn-scale-inc")
-                                        .debug_selector(|| "btn-scale-inc".to_string())
-                                        .xsmall()
-                                        .compact()
-                                        .outline()
-                                        .label("+")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            let next =
-                                                this.config.ui_scale_percent.saturating_add(5);
-                                            this.set_ui_scale_percent(next, window, cx);
-                                        })),
-                                ),
-                        ),
-                )
-                // 5. Terminal Font Size (10..18 px, also Ctrl/Cmd +/-/0)
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.font_size_label()),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_1()
-                                .items_center()
-                                .child(
-                                    Button::new("btn-font-dec")
-                                        .debug_selector(|| "btn-font-dec".to_string())
-                                        .xsmall()
-                                        .compact()
-                                        .outline()
-                                        .label("-")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let next =
-                                                this.config.terminal_font_size.saturating_sub(1);
-                                            this.set_terminal_font_size(next, cx);
-                                        })),
-                                )
                                 .child(
                                     div()
-                                        .w(rems(2.75))
-                                        .text_center()
-                                        .font_family(platform_mono_font())
                                         .text_color(p.text_primary)
-                                        .child(format!("{font_sz} px")),
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .child(t.font_size_label()),
                                 )
                                 .child(
-                                    Button::new("btn-font-inc")
-                                        .debug_selector(|| "btn-font-inc".to_string())
-                                        .xsmall()
-                                        .compact()
-                                        .outline()
-                                        .label("+")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let next =
-                                                this.config.terminal_font_size.saturating_add(1);
-                                            this.set_terminal_font_size(next, cx);
-                                        })),
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(
+                                            Button::new("btn-font-dec")
+                                                .debug_selector(|| "btn-font-dec".to_string())
+                                                .xsmall()
+                                                .compact()
+                                                .outline()
+                                                .label("-")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let next = this
+                                                        .config
+                                                        .terminal_font_size
+                                                        .saturating_sub(1);
+                                                    this.set_terminal_font_size(next, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(rems(2.75))
+                                                .text_center()
+                                                .font_family(platform_mono_font())
+                                                .text_color(p.text_primary)
+                                                .child(format!("{font_sz} px")),
+                                        )
+                                        .child(
+                                            Button::new("btn-font-inc")
+                                                .debug_selector(|| "btn-font-inc".to_string())
+                                                .xsmall()
+                                                .compact()
+                                                .outline()
+                                                .label("+")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let next = this
+                                                        .config
+                                                        .terminal_font_size
+                                                        .saturating_add(1);
+                                                    this.set_terminal_font_size(next, cx);
+                                                })),
+                                        ),
                                 ),
                         ),
                 )
@@ -355,142 +390,159 @@ impl SerialWorkspace {
                 .min_h_0()
                 .overflow_y_scroll()
                 .p_4()
-                .gap_3p5()
+                .gap_3()
                 .text_xs()
-                // 1. Clear composer input after send
+                // Card 1: Workspace & Input Behavior
                 .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .gap_3()
+                    v_flex()
+                        .rounded(px(8.))
+                        .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(p.border)
+                        .px_3()
+                        .py_2p5()
+                        .gap_2p5()
                         .child(
-                            v_flex()
-                                .gap_0p5()
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_color(p.text_primary)
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                .child(t.clear_after_send_label()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(rems(0.66))
+                                                .text_color(p.text_muted)
+                                                .child(t.clear_after_send_desc()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(|| "sw-clear-after-send".to_string())
+                                        .child(
+                                            Switch::new("sw-clear-after-send")
+                                                .small()
+                                                .checked(self.config.clear_input_after_send)
+                                                .on_click(cx.listener(
+                                                    |this, checked: &bool, _, cx| {
+                                                        this.config.clear_input_after_send =
+                                                            *checked;
+                                                        this.persist_config();
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        ),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
                                 .child(
                                     div()
                                         .text_color(p.text_primary)
                                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                        .child(t.clear_after_send_label()),
+                                        .child(t.reset_layout_label()),
                                 )
                                 .child(
-                                    div()
-                                        .text_size(rems(0.66))
-                                        .text_color(p.text_muted)
-                                        .child(t.clear_after_send_desc()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "sw-clear-after-send".to_string())
-                                .child(
-                                    Switch::new("sw-clear-after-send")
-                                        .small()
-                                        .checked(self.config.clear_input_after_send)
-                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                            this.config.clear_input_after_send = *checked;
-                                            this.persist_config();
-                                            cx.notify();
+                                    Button::new("btn-reset-layout")
+                                        .debug_selector(|| "btn-reset-layout".to_string())
+                                        .xsmall()
+                                        .compact()
+                                        .outline()
+                                        .label(t.reset_layout_btn())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.reset_workspace_layout(cx);
                                         })),
                                 ),
                         ),
                 )
-                // 2. File Transfer Chunk Size
+                // Card 2: File Transfer Pacing
                 .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .pt_2()
-                        .border_t_1()
+                    v_flex()
+                        .rounded(px(8.))
+                        .bg(p.bg_panel)
+                        .border_1()
                         .border_color(p.border)
+                        .px_3()
+                        .py_2p5()
+                        .gap_2p5()
                         .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.file_chunk_size_label()),
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .child(t.file_chunk_size_label()),
+                                )
+                                .child(
+                                    TabBar::new("set-chunk-size")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(
+                                            chunk_presets
+                                                .iter()
+                                                .position(|&sz| sz == cur_chunk)
+                                                .unwrap_or(2),
+                                        )
+                                        .children(
+                                            chunk_presets
+                                                .into_iter()
+                                                .map(|sz| Tab::new().label(format!("{sz} B"))),
+                                        )
+                                        .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
+                                            if let Some(&sz) = chunk_presets.get(ix) {
+                                                this.config.file_chunk_size = sz;
+                                                this.persist_config();
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
                         )
+                        .child(Separator::horizontal())
                         .child(
-                            TabBar::new("set-chunk-size")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(
-                                    chunk_presets
-                                        .iter()
-                                        .position(|&sz| sz == cur_chunk)
-                                        .unwrap_or(2),
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(p.text_primary)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .child(t.file_chunk_delay_label()),
                                 )
-                                .children(
-                                    chunk_presets
-                                        .into_iter()
-                                        .map(|sz| Tab::new().label(format!("{sz} B"))),
-                                )
-                                .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
-                                    if let Some(&sz) = chunk_presets.get(ix) {
-                                        this.config.file_chunk_size = sz;
-                                        this.persist_config();
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                )
-                // 3. File Transfer Inter-Chunk Delay
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.file_chunk_delay_label()),
-                        )
-                        .child(
-                            TabBar::new("set-chunk-delay")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(
-                                    delay_presets
-                                        .iter()
-                                        .position(|&ms| ms == cur_delay)
-                                        .unwrap_or(2),
-                                )
-                                .children(
-                                    delay_presets
-                                        .into_iter()
-                                        .map(|ms| Tab::new().label(format!("{ms} ms"))),
-                                )
-                                .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
-                                    if let Some(&ms) = delay_presets.get(ix) {
-                                        this.config.file_chunk_delay_ms = ms;
-                                        this.persist_config();
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                )
-                // 4. Reset Workspace Layout
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
-                            div()
-                                .text_color(p.text_primary)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(t.reset_layout_label()),
-                        )
-                        .child(
-                            Button::new("btn-reset-layout")
-                                .debug_selector(|| "btn-reset-layout".to_string())
-                                .xsmall()
-                                .compact()
-                                .outline()
-                                .label(t.reset_layout_btn())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reset_workspace_layout(cx);
-                                })),
+                                .child(
+                                    TabBar::new("set-chunk-delay")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(
+                                            delay_presets
+                                                .iter()
+                                                .position(|&ms| ms == cur_delay)
+                                                .unwrap_or(2),
+                                        )
+                                        .children(
+                                            delay_presets
+                                                .into_iter()
+                                                .map(|ms| Tab::new().label(format!("{ms} ms"))),
+                                        )
+                                        .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
+                                            if let Some(&ms) = delay_presets.get(ix) {
+                                                this.config.file_chunk_delay_ms = ms;
+                                                this.persist_config();
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
                         ),
                 )
                 .into_any_element()
@@ -694,7 +746,7 @@ impl SerialWorkspace {
                                 .font_family(platform_mono_font())
                                 .text_size(px(11.))
                                 .text_color(p.text_secondary)
-                                .child("Rust 2024 · GPUI · gpui-component · MIT License"),
+                                .child("Rust 2024 · GPUI Kit 1.2 · MIT License"),
                         )
                         .child(
                             div()
@@ -728,6 +780,7 @@ impl SerialWorkspace {
                                 .xsmall()
                                 .compact()
                                 .outline()
+                                .icon(IconName::ExternalLink)
                                 .label(t.release_notes())
                                 .on_click(move |_, _, _| {
                                     crate::updater::open_url_in_browser(&release_url);
@@ -886,7 +939,124 @@ impl SerialWorkspace {
             rows.into_any_element()
         };
 
-        // Full-viewport dimmed backdrop + centered crisp Settings Modal
+        let active_tab_title = match tab {
+            SettingsTab::Appearance => t.settings_tab_appearance(),
+            SettingsTab::General => t.settings_tab_general(),
+            SettingsTab::Shortcuts => t.settings_tab_shortcuts(),
+            SettingsTab::About => t.settings_tab_about(),
+        };
+
+        let nav_items: [(SettingsTab, &'static str, IconName, &str); 4] = [
+            (
+                SettingsTab::Appearance,
+                "tab-settings-appearance",
+                IconName::Palette,
+                t.settings_tab_appearance(),
+            ),
+            (
+                SettingsTab::General,
+                "tab-settings-general",
+                IconName::Settings2,
+                t.settings_tab_general(),
+            ),
+            (
+                SettingsTab::Shortcuts,
+                "tab-settings-shortcuts",
+                IconName::ALargeSmall,
+                t.settings_tab_shortcuts(),
+            ),
+            (
+                SettingsTab::About,
+                "tab-settings-about",
+                IconName::Info,
+                t.settings_tab_about(),
+            ),
+        ];
+
+        let mut sidebar_nav = v_flex()
+            .w(rems(9.75))
+            .flex_shrink_0()
+            .h_full()
+            .bg(p.bg_panel)
+            .border_r_1()
+            .border_color(p.border)
+            .p_2p5()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .px_2()
+                    .py_1p5()
+                    .mb_1()
+                    .child(
+                        Icon::new(IconName::Settings2)
+                            .xsmall()
+                            .text_color(p.text_secondary),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.text_primary)
+                            .child(t.settings_title()),
+                    ),
+            );
+
+        for (item_tab, selector, icon_name, label) in nav_items {
+            let is_active = tab == item_tab;
+            sidebar_nav = sidebar_nav.child(
+                h_flex()
+                    .id(selector)
+                    .debug_selector(move || selector.to_string())
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .when(is_active, |el| {
+                        el.bg(p.bg_app)
+                            .border_1()
+                            .border_color(p.border)
+                            .shadow_2xs()
+                            .text_color(p.text_primary)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    })
+                    .when(!is_active, |el| {
+                        el.border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .text_color(p.text_secondary)
+                            .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_tab = item_tab;
+                        this.recording_shortcut = None;
+                        cx.notify();
+                    }))
+                    .child(Icon::new(icon_name).xsmall().text_color(if is_active {
+                        p.primary
+                    } else {
+                        p.text_muted
+                    }))
+                    .child(div().truncate().child(label.to_string())),
+            );
+        }
+
+        sidebar_nav = sidebar_nav.child(
+            div()
+                .mt_auto()
+                .px_2()
+                .pt_2()
+                .text_size(rems(0.62))
+                .font_family(platform_mono_font())
+                .text_color(p.text_muted)
+                .child(format!("txrx v{}", env!("CARGO_PKG_VERSION"))),
+        );
+
+        // Full-viewport dimmed backdrop + macOS/Zed-style Two-Pane Settings Window
         div()
             .id("settings-backdrop")
             .absolute()
@@ -904,11 +1074,11 @@ impl SerialWorkspace {
                 }),
             )
             .child(
-                v_flex()
+                h_flex()
                     .id("settings-overlay")
                     .debug_selector(|| "settings-overlay".to_string())
-                    .w(rems(35.0))
-                    .max_h(rems(30.0))
+                    .w(rems(40.0))
+                    .h(rems(28.5))
                     .rounded(px(12.))
                     .overflow_hidden()
                     .bg(p.bg_app)
@@ -918,139 +1088,81 @@ impl SerialWorkspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
-                    // Modal Header: Title + Tabs + Close
+                    // Left Vertical Navigation Rail
+                    .child(sidebar_nav)
+                    // Right Content Column (Header + Scrollable Body + Footer)
                     .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .px_4()
-                            .h(rems(2.5))
-                            .bg(p.bg_header)
-                            .border_b_1()
-                            .border_color(p.border)
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(p.bg_app)
                             .child(
                                 h_flex()
-                                    .gap_3()
+                                    .justify_between()
                                     .items_center()
+                                    .px_4()
+                                    .h(rems(2.5))
+                                    .border_b_1()
+                                    .border_color(p.border)
                                     .child(
-                                        h_flex()
-                                            .gap_1p5()
-                                            .items_center()
-                                            .child(
-                                                Icon::new(IconName::Settings2)
-                                                    .xsmall()
-                                                    .text_color(p.text_secondary),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                                    .text_color(p.text_primary)
-                                                    .child(t.settings_title()),
-                                            ),
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(p.text_primary)
+                                            .child(active_tab_title),
                                     )
                                     .child(
-                                        TabBar::new("settings-tabs")
-                                            .segmented()
+                                        Button::new("btn-close-settings")
+                                            .debug_selector(|| "btn-close-settings".to_string())
                                             .xsmall()
-                                            .selected_index(match tab {
-                                                SettingsTab::Appearance => 0,
-                                                SettingsTab::General => 1,
-                                                SettingsTab::Shortcuts => 2,
-                                                SettingsTab::About => 3,
-                                            })
-                                            .child(
-                                                Tab::new()
-                                                    .debug_selector(|| {
-                                                        "tab-settings-appearance".to_string()
-                                                    })
-                                                    .label(t.settings_tab_appearance()),
-                                            )
-                                            .child(
-                                                Tab::new()
-                                                    .debug_selector(|| {
-                                                        "tab-settings-general".to_string()
-                                                    })
-                                                    .label(t.settings_tab_general()),
-                                            )
-                                            .child(
-                                                Tab::new()
-                                                    .debug_selector(|| {
-                                                        "tab-settings-shortcuts".to_string()
-                                                    })
-                                                    .label(t.settings_tab_shortcuts()),
-                                            )
-                                            .child(
-                                                Tab::new()
-                                                    .debug_selector(|| {
-                                                        "tab-settings-about".to_string()
-                                                    })
-                                                    .label(t.settings_tab_about()),
-                                            )
-                                            .on_click(cx.listener(|this, &ix: &usize, _, cx| {
-                                                this.settings_tab = match ix {
-                                                    1 => SettingsTab::General,
-                                                    2 => SettingsTab::Shortcuts,
-                                                    3 => SettingsTab::About,
-                                                    _ => SettingsTab::Appearance,
-                                                };
+                                            .compact()
+                                            .ghost()
+                                            .icon(IconName::Close)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.show_settings = false;
                                                 this.recording_shortcut = None;
                                                 cx.notify();
                                             })),
                                     ),
                             )
+                            .child(body)
                             .child(
-                                Button::new("btn-close-settings")
-                                    .debug_selector(|| "btn-close-settings".to_string())
-                                    .xsmall()
-                                    .compact()
-                                    .ghost()
-                                    .icon(IconName::Close)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_settings = false;
-                                        this.recording_shortcut = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    // Modal Body
-                    .child(body)
-                    // Modal Footer
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .px_4()
-                            .h(rems(2.5))
-                            .bg(p.bg_header)
-                            .border_t_1()
-                            .border_color(p.border)
-                            .child(if tab == SettingsTab::Shortcuts {
-                                Button::new("btn-reset-keybindings")
-                                    .debug_selector(|| "btn-reset-keybindings".to_string())
-                                    .xsmall()
-                                    .compact()
-                                    .outline()
-                                    .label(t.reset_defaults())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.reset_keybindings(cx);
-                                    }))
-                                    .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            })
-                            .child(
-                                Button::new("btn-done-settings")
-                                    .debug_selector(|| "btn-done-settings".to_string())
-                                    .xsmall()
-                                    .compact()
-                                    .primary()
-                                    .label(t.done())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_settings = false;
-                                        this.recording_shortcut = None;
-                                        cx.notify();
-                                    })),
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .px_4()
+                                    .h(rems(2.5))
+                                    .bg(p.bg_panel)
+                                    .border_t_1()
+                                    .border_color(p.border)
+                                    .child(if tab == SettingsTab::Shortcuts {
+                                        Button::new("btn-reset-keybindings")
+                                            .debug_selector(|| "btn-reset-keybindings".to_string())
+                                            .xsmall()
+                                            .compact()
+                                            .outline()
+                                            .label(t.reset_defaults())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.reset_keybindings(cx);
+                                            }))
+                                            .into_any_element()
+                                    } else {
+                                        div().into_any_element()
+                                    })
+                                    .child(
+                                        Button::new("btn-done-settings")
+                                            .debug_selector(|| "btn-done-settings".to_string())
+                                            .xsmall()
+                                            .compact()
+                                            .primary()
+                                            .label(t.done())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.show_settings = false;
+                                                this.recording_shortcut = None;
+                                                cx.notify();
+                                            })),
+                                    ),
                             ),
                     ),
             )

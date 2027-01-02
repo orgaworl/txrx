@@ -11,7 +11,11 @@ use crate::serial::VIRTUAL_LOOPBACK_PORT;
 use crate::terminal::{ByteOrigin, TerminalMatch};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::separator::Separator;
@@ -478,19 +482,7 @@ impl SerialWorkspace {
                 h_flex()
                     .gap_1()
                     .items_center()
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded(px(3.))
-                            .bg(p.bg_panel)
-                            .border_1()
-                            .border_color(p.border)
-                            .font_family(platform_mono_font())
-                            .text_size(rems(0.62))
-                            .text_color(p.text_primary)
-                            .child(key),
-                    )
+                    .child(Kbd::label(key).outline())
                     .child(
                         div()
                             .text_size(rems(0.64))
@@ -520,77 +512,66 @@ impl SerialWorkspace {
                 )
                 .child(self.terminal_capture.clone())
                 .child(
-                    v_flex()
-                        .max_w(rems(26.))
-                        .p_4()
-                        .gap_3()
-                        .items_center()
-                        .rounded(px(8.))
-                        .bg(p.bg_panel.opacity(0.65))
-                        .border_1()
-                        .border_color(p.border.opacity(0.75))
-                        .child(
-                            Icon::new(IconName::SquareTerminal)
-                                .size(rems(1.6))
-                                .text_color(p.primary),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(p.text_primary)
-                                        .child(t.empty_state_title()),
+                    Empty::new()
+                        .max_w(rems(28.))
+                        .header(
+                            EmptyHeader::new()
+                                .media(
+                                    EmptyMedia::new()
+                                        .with_variant(EmptyMediaVariant::Icon)
+                                        .child(
+                                            Icon::new(IconName::SquareTerminal)
+                                                .text_color(p.primary),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_center()
-                                        .text_color(p.text_muted)
-                                        .child(header_hint),
-                                ),
+                                .title(EmptyTitle::new().child(t.empty_state_title()))
+                                .description(EmptyDescription::new().child(header_hint)),
                         )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
+                        .content(
+                            EmptyContent::new()
+                                .gap_3()
                                 .child(
-                                    Button::new("btn-empty-open")
-                                        .debug_selector(|| "btn-empty-open".to_string())
-                                        .xsmall()
-                                        .primary()
-                                        .label(t.open())
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.connect_port(cx);
-                                        })),
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Button::new("btn-empty-open")
+                                                .debug_selector(|| "btn-empty-open".to_string())
+                                                .small()
+                                                .primary()
+                                                .icon(IconName::Play)
+                                                .label(t.open())
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.connect_port(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("btn-empty-loopback")
+                                                .debug_selector(|| "btn-empty-loopback".to_string())
+                                                .small()
+                                                .outline()
+                                                .label(t.try_loopback())
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.set_port_name(
+                                                        VIRTUAL_LOOPBACK_PORT,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                    this.connect_port(cx);
+                                                })),
+                                        ),
                                 )
+                                .child(Separator::horizontal())
                                 .child(
-                                    Button::new("btn-empty-loopback")
-                                        .debug_selector(|| "btn-empty-loopback".to_string())
-                                        .xsmall()
-                                        .outline()
-                                        .label(t.try_loopback())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_port_name(VIRTUAL_LOOPBACK_PORT, window, cx);
-                                            this.connect_port(cx);
-                                        })),
+                                    h_flex()
+                                        .flex_wrap()
+                                        .justify_center()
+                                        .gap_2p5()
+                                        .child(hint_chip(k_conn, t.short_connect()))
+                                        .child(hint_chip(k_find, t.short_search()))
+                                        .child(hint_chip(k_clear, t.clear()))
+                                        .child(hint_chip(k_set, t.settings_title())),
                                 ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .justify_center()
-                                .gap_2p5()
-                                .pt_1()
-                                .border_t_1()
-                                .border_color(p.border.opacity(0.6))
-                                .child(hint_chip(k_conn, t.short_connect()))
-                                .child(hint_chip(k_find, t.short_search()))
-                                .child(hint_chip(k_clear, t.clear()))
-                                .child(hint_chip(k_set, t.settings_title())),
                         ),
                 );
         }

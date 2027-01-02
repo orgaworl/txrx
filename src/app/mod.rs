@@ -48,6 +48,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::separator::Separator;
+use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -1104,32 +1105,21 @@ impl SerialWorkspace {
         let uart_summary = format!("{short_port} · {}", self.config.serial.summary_badge());
         let has_undo_preset = self.last_deleted_preset.is_some();
 
-        h_flex()
+        div()
             .id("workspace-status-bar")
             .debug_selector(|| "workspace-status-bar".to_string())
             .w_full()
-            .h(rems(1.6))
-            .px_2p5()
-            .gap_2()
-            .justify_between()
-            .items_center()
-            .bg(p.bg_header)
-            .border_t_1()
-            .border_color(p.border)
-            .text_size(rems(0.66))
-            // Left: Live connection indicator + UART badge + feedback message + optional Undo
             .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
+                StatusBar::new()
+                    .h(rems(1.65))
+                    .px_2p5()
+                    .text_size(rems(0.66))
+                    .left(
                         h_flex()
                             .gap_1p5()
                             .items_center()
                             .whitespace_nowrap()
-                            .child(div().size(px(6.)).rounded(px(3.)).bg(dot_color))
+                            .child(div().size(px(6.)).rounded_full().bg(dot_color))
                             .child(
                                 div()
                                     .font_family(platform_mono_font())
@@ -1137,15 +1127,15 @@ impl SerialWorkspace {
                                     .child(uart_summary),
                             ),
                     )
-                    .child(Separator::vertical().h(rems(0.75)))
-                    .child(
+                    .left(Separator::vertical().h(rems(0.75)))
+                    .left(
                         div()
                             .text_color(status_fg)
                             .truncate()
                             .child(self.status_message.clone()),
                     )
-                    .when(has_undo_preset, |el| {
-                        el.child(
+                    .when(has_undo_preset, |bar| {
+                        bar.left(
                             Button::new("btn-undo-preset-del")
                                 .debug_selector(|| "btn-undo-preset-del".to_string())
                                 .xsmall()
@@ -1157,18 +1147,12 @@ impl SerialWorkspace {
                                     this.undo_delete_preset(cx);
                                 })),
                         )
-                    }),
-            )
-            // Right: RX / TX live counters + Reset + Charset + Font/Scale shortcut
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .whitespace_nowrap()
-                    .child(
+                    })
+                    .right(
                         h_flex()
                             .gap_1p5()
                             .items_center()
+                            .whitespace_nowrap()
                             .font_family(platform_mono_font())
                             .child(div().text_color(p.rx).child(format!(
                                 "RX {} ({})",
@@ -1182,7 +1166,7 @@ impl SerialWorkspace {
                                     .child(format!("TX {}", self.log_buffer.tx_bytes)),
                             ),
                     )
-                    .child(
+                    .right(
                         Button::new("btn-reset-counters")
                             .xsmall()
                             .compact()
@@ -1198,15 +1182,15 @@ impl SerialWorkspace {
                                 cx.notify();
                             })),
                     )
-                    .child(Separator::vertical().h(rems(0.75)))
-                    .child(
+                    .right(Separator::vertical().h(rems(0.75)))
+                    .right(
                         div()
                             .font_family(platform_mono_font())
                             .text_color(p.text_secondary)
                             .child(self.config.encoding.label()),
                     )
-                    .child(Separator::vertical().h(rems(0.75)))
-                    .child(
+                    .right(Separator::vertical().h(rems(0.75)))
+                    .right(
                         Button::new("btn-status-appearance")
                             .xsmall()
                             .compact()
