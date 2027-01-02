@@ -3,11 +3,10 @@
     windows_subsystem = "windows"
 )]
 
-use gpui::{
-    App, Application, Bounds, Entity, Focusable, Menu, MenuItem, TitlebarOptions, WindowBounds,
-    WindowOptions, prelude::*, px, size,
+use gpui_kit::{
+    App, Bounds, Focusable, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
+    prelude::*, px, size,
 };
-use gpui_component::Root;
 use txrx::app::{
     AddComposerToPresets, CheckUpdates, ClearTerminal, CloseTab, ExportTextLog, FocusFilterInput,
     NewTab, NextTab, OpenSettings, OpenShortcuts, PrevTab, QuitApp, RefreshPortList, SearchNext,
@@ -37,10 +36,10 @@ fn main() {
 
     txrx::updater::cleanup_stale_update_files();
 
-    Application::new()
-        .with_assets(gpui_component_assets::Assets)
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
         .run(move |cx: &mut App| {
-            gpui_component::init(cx);
+            gpui_kit::init(cx);
             bind_workspace_keys(cx);
 
             cx.on_action(|_: &QuitApp, cx| {
@@ -56,6 +55,7 @@ fn main() {
                         MenuItem::separator(),
                         MenuItem::action("Quit txrx", QuitApp),
                     ],
+                    disabled: false,
                 },
                 Menu {
                     name: "Edit".into(),
@@ -64,6 +64,7 @@ fn main() {
                         MenuItem::action("Find Next", SearchNext),
                         MenuItem::action("Find Previous", SearchPrev),
                     ],
+                    disabled: false,
                 },
                 Menu {
                     name: "Port".into(),
@@ -80,6 +81,7 @@ fn main() {
                         MenuItem::action("Save Log...", ExportTextLog),
                         MenuItem::action("Start / Stop Live Disk Log...", ToggleLiveLog),
                     ],
+                    disabled: false,
                 },
                 Menu {
                     name: "View".into(),
@@ -97,6 +99,7 @@ fn main() {
                         MenuItem::separator(),
                         MenuItem::action("Clear", ClearTerminal),
                     ],
+                    disabled: false,
                 },
                 Menu {
                     name: "Help".into(),
@@ -104,10 +107,11 @@ fn main() {
                         MenuItem::action("Keyboard Shortcuts...", OpenShortcuts),
                         MenuItem::action("Check for Updates...", CheckUpdates),
                     ],
+                    disabled: false,
                 },
             ]);
 
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
@@ -123,57 +127,67 @@ fn main() {
                 ),
                 cx,
             );
-            let mut workbench_entity: Option<Entity<TabWorkbench>> = None;
             let cli_for_win = cli.clone();
+            let smoke_ms = cli.smoke_test_ms;
 
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_min_size: Some(size(px(900.), px(580.))),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some("txrx".into()),
-                            ..Default::default()
-                        }),
+            let open_task = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(900.), px(580.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("txrx".into()),
                         ..Default::default()
-                    },
-                    |window, cx| {
-                        let bench = cx.new(|cx| TabWorkbench::new(&cli_for_win, window, cx));
-                        let active = bench.read(cx).active_workspace();
-                        let initial_focus =
-                            if active.read(cx).config.work_mode == WorkMode::Terminal {
-                                active.read(cx).terminal_capture.focus_handle(cx)
-                            } else {
-                                active.read(cx).tx_input.focus_handle(cx)
-                            };
-                        window.focus(&initial_focus);
-                        workbench_entity = Some(bench.clone());
-                        cx.new(|cx| Root::new(bench, window, cx))
-                    },
-                )
-                .expect("failed to open txrx main window");
+                    }),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    let bench = cx.new(|cx| TabWorkbench::new(&cli_for_win, window, cx));
+                    let active = bench.read(cx).active_workspace();
+                    let initial_focus = if active.read(cx).config.work_mode == WorkMode::Terminal {
+                        active.read(cx).terminal_capture.focus_handle(cx)
+                    } else {
+                        active.read(cx).tx_input.focus_handle(cx)
+                    };
+                    window.focus(&initial_focus, cx);
+                    bench
+                },
+            );
 
-            let _ = window.update(cx, |_, _, cx| {
-                cx.activate(true);
-            });
+            cx.spawn(async move |cx| {
+                let (window, bench) = match open_task.await {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        eprintln!("txrx: failed to open main window: {err}");
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
 
-            #[cfg(target_os = "macos")]
-            set_macos_dock_icon();
-
-            if let (Some(ms), Some(bench)) = (cli.smoke_test_ms, workbench_entity) {
-                let ws = bench.read(cx).active_workspace();
-                let _ = window.update(cx, |_, window, cx| {
-                    ws.update(cx, |ws, cx| {
-                        ws.persist_enabled = false;
-                        ws.set_port_name(txrx::serial::VIRTUAL_LOOPBACK_PORT, window, cx);
-                        ws.connect_port(cx);
+                cx.update(|cx| {
+                    let _ = window.update(cx, |_, _, cx| {
+                        cx.activate(true);
                     });
+
+                    #[cfg(target_os = "macos")]
+                    set_macos_dock_icon();
                 });
-                cx.spawn(async move |cx| {
+
+                if let Some(ms) = smoke_ms {
+                    let ws = cx.update(|cx| bench.read(cx).active_workspace());
+                    cx.update(|cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            ws.update(cx, |ws, cx| {
+                                ws.persist_enabled = false;
+                                ws.set_port_name(txrx::serial::VIRTUAL_LOOPBACK_PORT, window, cx);
+                                ws.connect_port(cx);
+                            });
+                        });
+                    });
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(ms / 2))
                         .await;
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         let _ = window.update(cx, |_, window, cx| {
                             ws.update(cx, |ws, cx| {
                                 ws.set_tx_text("AT+GMR", window, cx);
@@ -184,13 +198,13 @@ fn main() {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(ms / 2))
                         .await;
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         ws.update(cx, |ws, cx| ws.disconnect_port(cx));
                         cx.quit();
                     });
-                })
-                .detach();
-            }
+                }
+            })
+            .detach();
         });
 }
 

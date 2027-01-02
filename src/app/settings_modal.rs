@@ -7,13 +7,16 @@ use super::{
 use crate::config::{KeybindingsConfig, ThemeMode, ThemePalette, WorkspaceConfig};
 use crate::i18n::UiLang;
 use crate::theme::{SerialPalette, platform_mono_font};
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
     ClipboardItem, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px, rems, rgb, rgba,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
-use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
@@ -49,7 +52,6 @@ impl SerialWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = SerialPalette::from_cx(cx, self.config.palette);
-        let soft = p.soft_toggle_variant(cx);
         let t = self.i18n();
         let tab = self.settings_tab;
         let theme_mode = self.config.theme;
@@ -93,43 +95,40 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.theme_mode_label()),
                         )
                         .child(
-                            ButtonGroup::new("set-theme-mode")
+                            TabBar::new("set-theme-mode")
+                                .segmented()
                                 .xsmall()
-                                .compact()
+                                .selected_index(match theme_mode {
+                                    ThemeMode::System => 0,
+                                    ThemeMode::Light => 1,
+                                    ThemeMode::Dark => 2,
+                                })
                                 .child(
-                                    Button::new("set-system")
+                                    Tab::new()
                                         .debug_selector(|| "btn-set-system".to_string())
-                                        .label(t.theme_system())
-                                        .when(theme_mode == ThemeMode::System, |b| b.custom(soft))
-                                        .when(theme_mode != ThemeMode::System, |b| b.outline()),
+                                        .label(t.theme_system()),
                                 )
                                 .child(
-                                    Button::new("set-light")
+                                    Tab::new()
                                         .debug_selector(|| "btn-set-light".to_string())
-                                        .label(t.theme_light())
-                                        .when(theme_mode == ThemeMode::Light, |b| b.custom(soft))
-                                        .when(theme_mode != ThemeMode::Light, |b| b.outline()),
+                                        .label(t.theme_light()),
                                 )
                                 .child(
-                                    Button::new("set-dark")
+                                    Tab::new()
                                         .debug_selector(|| "btn-set-dark".to_string())
-                                        .label(t.theme_dark())
-                                        .when(theme_mode == ThemeMode::Dark, |b| b.custom(soft))
-                                        .when(theme_mode != ThemeMode::Dark, |b| b.outline()),
+                                        .label(t.theme_dark()),
                                 )
-                                .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
-                                    if let Some(&ix) = ixs.first() {
-                                        let mode = match ix {
-                                            0 => ThemeMode::System,
-                                            2 => ThemeMode::Dark,
-                                            _ => ThemeMode::Light,
-                                        };
-                                        this.set_theme_mode(mode, window, cx);
-                                    }
+                                .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                    let mode = match ix {
+                                        0 => ThemeMode::System,
+                                        2 => ThemeMode::Dark,
+                                        _ => ThemeMode::Light,
+                                    };
+                                    this.set_theme_mode(mode, window, cx);
                                 })),
                         ),
                 )
@@ -145,7 +144,7 @@ impl SerialWorkspace {
                                 .child(
                                     div()
                                         .text_color(p.text_primary)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                                         .child(t.color_palette_label()),
                                 )
                                 .child(
@@ -165,39 +164,36 @@ impl SerialWorkspace {
                                 ),
                         )
                         .child(
-                            ButtonGroup::new("set-color-palette")
+                            TabBar::new("set-color-palette")
+                                .segmented()
                                 .xsmall()
-                                .compact()
+                                .selected_index(match palette {
+                                    ThemePalette::Default => 0,
+                                    ThemePalette::Nord => 1,
+                                    ThemePalette::OneDark => 2,
+                                })
                                 .child(
-                                    Button::new("set-palette-def")
+                                    Tab::new()
                                         .debug_selector(|| "btn-palette-default".to_string())
-                                        .label(t.palette_default())
-                                        .when(palette == ThemePalette::Default, |b| b.custom(soft))
-                                        .when(palette != ThemePalette::Default, |b| b.outline()),
+                                        .label(t.palette_default()),
                                 )
                                 .child(
-                                    Button::new("set-palette-nord")
+                                    Tab::new()
                                         .debug_selector(|| "btn-palette-nord".to_string())
-                                        .label(ThemePalette::Nord.label())
-                                        .when(palette == ThemePalette::Nord, |b| b.custom(soft))
-                                        .when(palette != ThemePalette::Nord, |b| b.outline()),
+                                        .label(ThemePalette::Nord.label()),
                                 )
                                 .child(
-                                    Button::new("set-palette-onedark")
+                                    Tab::new()
                                         .debug_selector(|| "btn-palette-onedark".to_string())
-                                        .label(ThemePalette::OneDark.label())
-                                        .when(palette == ThemePalette::OneDark, |b| b.custom(soft))
-                                        .when(palette != ThemePalette::OneDark, |b| b.outline()),
+                                        .label(ThemePalette::OneDark.label()),
                                 )
-                                .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
-                                    if let Some(&ix) = ixs.first() {
-                                        let next = match ix {
-                                            1 => ThemePalette::Nord,
-                                            2 => ThemePalette::OneDark,
-                                            _ => ThemePalette::Default,
-                                        };
-                                        this.set_theme_palette(next, window, cx);
-                                    }
+                                .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                    let next = match ix {
+                                        1 => ThemePalette::Nord,
+                                        2 => ThemePalette::OneDark,
+                                        _ => ThemePalette::Default,
+                                    };
+                                    this.set_theme_palette(next, window, cx);
                                 })),
                         ),
                 )
@@ -209,41 +205,32 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.language_label()),
                         )
                         .child(
-                            ButtonGroup::new("set-lang-grp")
+                            TabBar::new("set-lang-grp")
+                                .segmented()
                                 .xsmall()
-                                .compact()
+                                .selected_index(match lang {
+                                    UiLang::System => 0,
+                                    UiLang::Zh => 1,
+                                    UiLang::En => 2,
+                                })
                                 .child(
-                                    Button::new("set-lang-sys")
+                                    Tab::new()
                                         .debug_selector(|| "btn-lang-system".to_string())
-                                        .label(t.theme_system())
-                                        .when(lang == UiLang::System, |b| b.custom(soft))
-                                        .when(lang != UiLang::System, |b| b.outline()),
+                                        .label(t.theme_system()),
                                 )
-                                .child(
-                                    Button::new("set-zh")
-                                        .label("中文")
-                                        .when(lang == UiLang::Zh, |b| b.custom(soft))
-                                        .when(lang != UiLang::Zh, |b| b.outline()),
-                                )
-                                .child(
-                                    Button::new("set-en")
-                                        .label("EN")
-                                        .when(lang == UiLang::En, |b| b.custom(soft))
-                                        .when(lang != UiLang::En, |b| b.outline()),
-                                )
-                                .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
-                                    if let Some(&ix) = ixs.first() {
-                                        let next = match ix {
-                                            0 => UiLang::System,
-                                            2 => UiLang::En,
-                                            _ => UiLang::Zh,
-                                        };
-                                        this.set_language(next, window, cx);
-                                    }
+                                .child(Tab::new().label("中文"))
+                                .child(Tab::new().label("EN"))
+                                .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                    let next = match ix {
+                                        0 => UiLang::System,
+                                        2 => UiLang::En,
+                                        _ => UiLang::Zh,
+                                    };
+                                    this.set_language(next, window, cx);
                                 })),
                         ),
                 )
@@ -258,7 +245,7 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.ui_scale_label()),
                         )
                         .child(
@@ -312,7 +299,7 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.font_size_label()),
                         )
                         .child(
@@ -382,7 +369,7 @@ impl SerialWorkspace {
                                 .child(
                                     div()
                                         .text_color(p.text_primary)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                                         .child(t.clear_after_send_label()),
                                 )
                                 .child(
@@ -418,24 +405,26 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.file_chunk_size_label()),
                         )
                         .child(
-                            ButtonGroup::new("set-chunk-size")
+                            TabBar::new("set-chunk-size")
+                                .segmented()
                                 .xsmall()
-                                .compact()
-                                .children(chunk_presets.into_iter().enumerate().map(|(ix, sz)| {
-                                    let active = cur_chunk == sz;
-                                    Button::new(("chunk-sz", ix))
-                                        .label(format!("{sz} B"))
-                                        .when(active, |b| b.custom(soft))
-                                        .when(!active, |b| b.outline())
-                                }))
-                                .on_click(cx.listener(move |this, ixs: &Vec<usize>, _, cx| {
-                                    if let Some(&ix) = ixs.first()
-                                        && let Some(&sz) = chunk_presets.get(ix)
-                                    {
+                                .selected_index(
+                                    chunk_presets
+                                        .iter()
+                                        .position(|&sz| sz == cur_chunk)
+                                        .unwrap_or(2),
+                                )
+                                .children(
+                                    chunk_presets
+                                        .into_iter()
+                                        .map(|sz| Tab::new().label(format!("{sz} B"))),
+                                )
+                                .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
+                                    if let Some(&sz) = chunk_presets.get(ix) {
                                         this.config.file_chunk_size = sz;
                                         this.persist_config();
                                         cx.notify();
@@ -451,24 +440,26 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.file_chunk_delay_label()),
                         )
                         .child(
-                            ButtonGroup::new("set-chunk-delay")
+                            TabBar::new("set-chunk-delay")
+                                .segmented()
                                 .xsmall()
-                                .compact()
-                                .children(delay_presets.into_iter().enumerate().map(|(ix, ms)| {
-                                    let active = cur_delay == ms;
-                                    Button::new(("chunk-dl", ix))
-                                        .label(format!("{ms} ms"))
-                                        .when(active, |b| b.custom(soft))
-                                        .when(!active, |b| b.outline())
-                                }))
-                                .on_click(cx.listener(move |this, ixs: &Vec<usize>, _, cx| {
-                                    if let Some(&ix) = ixs.first()
-                                        && let Some(&ms) = delay_presets.get(ix)
-                                    {
+                                .selected_index(
+                                    delay_presets
+                                        .iter()
+                                        .position(|&ms| ms == cur_delay)
+                                        .unwrap_or(2),
+                                )
+                                .children(
+                                    delay_presets
+                                        .into_iter()
+                                        .map(|ms| Tab::new().label(format!("{ms} ms"))),
+                                )
+                                .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
+                                    if let Some(&ms) = delay_presets.get(ix) {
                                         this.config.file_chunk_delay_ms = ms;
                                         this.persist_config();
                                         cx.notify();
@@ -487,7 +478,7 @@ impl SerialWorkspace {
                         .child(
                             div()
                                 .text_color(p.text_primary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .child(t.reset_layout_label()),
                         )
                         .child(
@@ -560,21 +551,15 @@ impl SerialWorkspace {
                                 .child(
                                     div()
                                         .text_base()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
                                         .child("txrx"),
                                 )
                                 .child(
-                                    div()
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .rounded(px(4.))
-                                        .bg(p.bg_panel)
-                                        .border_1()
-                                        .border_color(p.border)
+                                    Tag::secondary()
+                                        .outline()
+                                        .xsmall()
                                         .font_family(platform_mono_font())
-                                        .text_size(px(10.5))
-                                        .text_color(p.text_secondary)
                                         .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                                 ),
                         )
@@ -599,7 +584,7 @@ impl SerialWorkspace {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                                         .text_color(upd_color)
                                         .child(upd_text),
                                 )
@@ -779,59 +764,48 @@ impl SerialWorkspace {
                         .border_1()
                         .border_color(p.border)
                         .child(
-                            ButtonGroup::new("kb-enter-preset")
+                            TabBar::new("kb-enter-preset")
+                                .segmented()
                                 .xsmall()
-                                .compact()
-                                .child(
-                                    Button::new("kb-preset-enter")
-                                        .label(if lang.resolved() == UiLang::Zh {
-                                            "Enter 发送 · Shift+Enter 换行"
+                                .selected_index(usize::from(!is_enter_send))
+                                .child(Tab::new().label(if lang.resolved() == UiLang::Zh {
+                                    "Enter 发送 · Shift+Enter 换行"
+                                } else {
+                                    "Enter Send · Shift+Enter Newline"
+                                }))
+                                .child(Tab::new().label(if lang.resolved() == UiLang::Zh {
+                                    "⌘/Ctrl+Enter 发送 · Enter 换行"
+                                } else {
+                                    "Mod+Enter Send · Enter Newline"
+                                }))
+                                .on_click(cx.listener(|this, &ix: &usize, _, cx| {
+                                    if ix == 0 {
+                                        this.update_shortcut(
+                                            ShortcutSlot::TxSend,
+                                            "enter".to_string(),
+                                            cx,
+                                        );
+                                        this.update_shortcut(
+                                            ShortcutSlot::TxNewline,
+                                            "shift-enter".to_string(),
+                                            cx,
+                                        );
+                                    } else {
+                                        let mod_enter = if cfg!(target_os = "macos") {
+                                            "cmd-enter"
                                         } else {
-                                            "Enter Send · Shift+Enter Newline"
-                                        })
-                                        .when(is_enter_send, |b| b.custom(soft))
-                                        .when(!is_enter_send, |b| b.outline()),
-                                )
-                                .child(
-                                    Button::new("kb-preset-mod-enter")
-                                        .label(if lang.resolved() == UiLang::Zh {
-                                            "⌘/Ctrl+Enter 发送 · Enter 换行"
-                                        } else {
-                                            "Mod+Enter Send · Enter Newline"
-                                        })
-                                        .when(!is_enter_send, |b| b.custom(soft))
-                                        .when(is_enter_send, |b| b.outline()),
-                                )
-                                .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                    if let Some(&ix) = ixs.first() {
-                                        if ix == 0 {
-                                            this.update_shortcut(
-                                                ShortcutSlot::TxSend,
-                                                "enter".to_string(),
-                                                cx,
-                                            );
-                                            this.update_shortcut(
-                                                ShortcutSlot::TxNewline,
-                                                "shift-enter".to_string(),
-                                                cx,
-                                            );
-                                        } else {
-                                            let mod_enter = if cfg!(target_os = "macos") {
-                                                "cmd-enter"
-                                            } else {
-                                                "ctrl-enter"
-                                            };
-                                            this.update_shortcut(
-                                                ShortcutSlot::TxSend,
-                                                mod_enter.to_string(),
-                                                cx,
-                                            );
-                                            this.update_shortcut(
-                                                ShortcutSlot::TxNewline,
-                                                "enter".to_string(),
-                                                cx,
-                                            );
-                                        }
+                                            "ctrl-enter"
+                                        };
+                                        this.update_shortcut(
+                                            ShortcutSlot::TxSend,
+                                            mod_enter.to_string(),
+                                            cx,
+                                        );
+                                        this.update_shortcut(
+                                            ShortcutSlot::TxNewline,
+                                            "enter".to_string(),
+                                            cx,
+                                        );
                                     }
                                 })),
                         ),
@@ -871,34 +845,41 @@ impl SerialWorkspace {
                                 .child(div().text_color(p.text_primary).child(slot.label(t)))
                                 .when(has_conflict, |el| {
                                     el.child(
-                                        div()
-                                            .px_1()
-                                            .rounded(px(3.))
-                                            .bg(p.warning.opacity(0.18))
-                                            .text_size(rems(0.62))
-                                            .text_color(p.warning)
-                                            .child(t.shortcut_conflict()),
+                                        Tag::custom(
+                                            p.warning.opacity(0.18),
+                                            p.warning,
+                                            p.warning.opacity(0.38),
+                                        )
+                                        .xsmall()
+                                        .child(t.shortcut_conflict()),
                                     )
                                 }),
                         )
-                        .child(
+                        .child(if is_rec {
                             Button::new(("kb-btn", slot_ix))
                                 .debug_selector(move || format!("kb-btn-{slot_id}"))
                                 .xsmall()
                                 .compact()
-                                .when(is_rec, |b| b.primary())
-                                .when(!is_rec, |b| b.outline())
+                                .primary()
                                 .label(display)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if this.recording_shortcut == Some(slot) {
-                                        this.recording_shortcut = None;
-                                    } else {
-                                        this.recording_shortcut = Some(slot);
-                                        window.focus(&this.focus_handle);
-                                    }
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.recording_shortcut = None;
                                     cx.notify();
-                                })),
-                        ),
+                                }))
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id(("kb-btn", slot_ix))
+                                .debug_selector(move || format!("kb-btn-{slot_id}"))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.recording_shortcut = Some(slot);
+                                    window.focus(&this.focus_handle, cx);
+                                    cx.notify();
+                                }))
+                                .child(Kbd::label(display).outline())
+                                .into_any_element()
+                        }),
                 );
             }
 
@@ -928,10 +909,12 @@ impl SerialWorkspace {
                     .debug_selector(|| "settings-overlay".to_string())
                     .w(rems(35.0))
                     .max_h(rems(30.0))
-                    .rounded(px(8.))
+                    .rounded(px(12.))
+                    .overflow_hidden()
                     .bg(p.bg_app)
                     .border_1()
                     .border_color(p.border)
+                    .shadow_xl()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
@@ -961,81 +944,59 @@ impl SerialWorkspace {
                                             .child(
                                                 div()
                                                     .text_sm()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                                     .text_color(p.text_primary)
                                                     .child(t.settings_title()),
                                             ),
                                     )
                                     .child(
-                                        ButtonGroup::new("settings-tabs")
+                                        TabBar::new("settings-tabs")
+                                            .segmented()
                                             .xsmall()
-                                            .compact()
+                                            .selected_index(match tab {
+                                                SettingsTab::Appearance => 0,
+                                                SettingsTab::General => 1,
+                                                SettingsTab::Shortcuts => 2,
+                                                SettingsTab::About => 3,
+                                            })
                                             .child(
-                                                Button::new("tab-appearance")
+                                                Tab::new()
                                                     .debug_selector(|| {
                                                         "tab-settings-appearance".to_string()
                                                     })
-                                                    .label(t.settings_tab_appearance())
-                                                    .when(tab == SettingsTab::Appearance, |b| {
-                                                        b.custom(soft)
-                                                    })
-                                                    .when(tab != SettingsTab::Appearance, |b| {
-                                                        b.outline()
-                                                    }),
+                                                    .label(t.settings_tab_appearance()),
                                             )
                                             .child(
-                                                Button::new("tab-general")
+                                                Tab::new()
                                                     .debug_selector(|| {
                                                         "tab-settings-general".to_string()
                                                     })
-                                                    .label(t.settings_tab_general())
-                                                    .when(tab == SettingsTab::General, |b| {
-                                                        b.custom(soft)
-                                                    })
-                                                    .when(tab != SettingsTab::General, |b| {
-                                                        b.outline()
-                                                    }),
+                                                    .label(t.settings_tab_general()),
                                             )
                                             .child(
-                                                Button::new("tab-shortcuts")
+                                                Tab::new()
                                                     .debug_selector(|| {
                                                         "tab-settings-shortcuts".to_string()
                                                     })
-                                                    .label(t.settings_tab_shortcuts())
-                                                    .when(tab == SettingsTab::Shortcuts, |b| {
-                                                        b.custom(soft)
-                                                    })
-                                                    .when(tab != SettingsTab::Shortcuts, |b| {
-                                                        b.outline()
-                                                    }),
+                                                    .label(t.settings_tab_shortcuts()),
                                             )
                                             .child(
-                                                Button::new("tab-about")
+                                                Tab::new()
                                                     .debug_selector(|| {
                                                         "tab-settings-about".to_string()
                                                     })
-                                                    .label(t.settings_tab_about())
-                                                    .when(tab == SettingsTab::About, |b| {
-                                                        b.custom(soft)
-                                                    })
-                                                    .when(tab != SettingsTab::About, |b| {
-                                                        b.outline()
-                                                    }),
+                                                    .label(t.settings_tab_about()),
                                             )
-                                            .on_click(cx.listener(
-                                                |this, ixs: &Vec<usize>, _, cx| {
-                                                    if let Some(&ix) = ixs.first() {
-                                                        this.settings_tab = match ix {
-                                                            1 => SettingsTab::General,
-                                                            2 => SettingsTab::Shortcuts,
-                                                            3 => SettingsTab::About,
-                                                            _ => SettingsTab::Appearance,
-                                                        };
-                                                        this.recording_shortcut = None;
-                                                        cx.notify();
-                                                    }
-                                                },
-                                            )),
+                                            .on_click(cx.listener(|this, &ix: &usize, _, cx| {
+                                                this.settings_tab = match ix {
+                                                    1 => SettingsTab::General,
+                                                    2 => SettingsTab::Shortcuts,
+                                                    3 => SettingsTab::About,
+                                                    _ => SettingsTab::Appearance,
+                                                };
+                                                this.recording_shortcut = None;
+                                                cx.notify();
+                                            })),
                                     ),
                             )
                             .child(

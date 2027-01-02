@@ -2,13 +2,15 @@
 name = "txrx"
 version = "0.2.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 description = "A fast, minimalist, cross-platform serial port debugging workbench built with GPUI."
 license = "MIT"
 repository = "https://github.com/orgaworl/txrx"
 readme = "README.md"
 keywords = ["serial", "uart", "gpui", "terminal", "embedded"]
 categories = ["development-tools::debugging", "gui", "hardware-support"]
+
+
 
 [features]
 default = ["udev"]
@@ -19,18 +21,12 @@ anyhow = "1.0"
 async-channel = "2.5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 encoding_rs = "0.8"
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
-gpui-component = "0.5.1"
-gpui-component-assets = "0.5.1"
+gpui-kit = "1.2.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serialport = { version = "4.7", default-features = false }
 unicode-segmentation = "1.12"
 
-# Keep libc <=0.2.189 on Linux so transitive `zed-async-tar -> xattr 0.2.3` retains `libc::ENOATTR`.
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = ">=0.2.150, <=0.2.189"
-
 [dev-dependencies]
-gpui = { version = "0.2.2", features = ["runtime_shaders", "test-support"] }
+gpui-kit = { version = "1.2.0", features = ["test-support"] }
 tempfile = "3.15"

@@ -4,12 +4,12 @@
 //! POSIX PTY hardware, and memory-cap fuzz test suite.
 
 use chrono::Local;
-use gpui::{
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::{
     Bounds, Entity, EntityInputHandler, Modifiers, Pixels, TestAppContext, VisualTestContext,
     WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
-use gpui_component::input::{Input, InputState};
-use gpui_component::{ActiveTheme, Root, Sizable};
 use std::time::{Duration, Instant};
 use txrx::app::{
     AddComposerToPresets, ClearTerminal, ConnectionState, FocusFilterInput, SerialWorkspace,
@@ -41,12 +41,12 @@ fn assert_within_viewport(name: &str, b: Bounds<Pixels>, width: f32, height: f32
     );
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_languages_and_themes(
     cx: &mut TestAppContext,
 ) {
     cx.update(|cx| {
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         bind_workspace_keys(cx);
     });
 
@@ -61,26 +61,22 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     cfg.lang = UiLang::Zh;
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
-    let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
-    let window = cx
+    let (window, ws) = cx
         .update(|cx| {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
-            cx.open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    let ws = cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx));
-                    ws_slot = Some(ws.clone());
-                    cx.new(|cx| Root::new(ws, window, cx))
-                },
+                cx,
+                |window, cx| cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx)),
             )
         })
+        .await
         .unwrap();
 
-    let ws = ws_slot.expect("workspace entity");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
 
     // Verify gpui-component global theme is Light with refined Steel Blue primary (not pitch black)
@@ -128,20 +124,20 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     let divider_left_mid = point(left_col.right() + px(8.), px(260.));
     let divider_left_target = point(left_col.right() + px(44.), px(260.));
     vcx.simulate_mouse_move(divider_left, None, Modifiers::none());
-    vcx.simulate_mouse_down(divider_left, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_down(divider_left, gpui_kit::MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_move(
         divider_left_mid,
-        Some(gpui::MouseButton::Left),
+        Some(gpui_kit::MouseButton::Left),
         Modifiers::none(),
     );
     vcx.simulate_mouse_move(
         divider_left_target,
-        Some(gpui::MouseButton::Left),
+        Some(gpui_kit::MouseButton::Left),
         Modifiers::none(),
     );
     vcx.simulate_mouse_up(
         divider_left_target,
-        gpui::MouseButton::Left,
+        gpui_kit::MouseButton::Left,
         Modifiers::none(),
     );
     vcx.run_until_parked();
@@ -158,20 +154,24 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     let divider_right_mid = point(divider_right_x - px(8.), px(260.));
     let divider_right_target = point(divider_right_x - px(40.), px(260.));
     vcx.simulate_mouse_move(divider_right, None, Modifiers::none());
-    vcx.simulate_mouse_down(divider_right, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_down(
+        divider_right,
+        gpui_kit::MouseButton::Left,
+        Modifiers::none(),
+    );
     vcx.simulate_mouse_move(
         divider_right_mid,
-        Some(gpui::MouseButton::Left),
+        Some(gpui_kit::MouseButton::Left),
         Modifiers::none(),
     );
     vcx.simulate_mouse_move(
         divider_right_target,
-        Some(gpui::MouseButton::Left),
+        Some(gpui_kit::MouseButton::Left),
         Modifiers::none(),
     );
     vcx.simulate_mouse_up(
         divider_right_target,
-        gpui::MouseButton::Left,
+        gpui_kit::MouseButton::Left,
         Modifiers::none(),
     );
     vcx.run_until_parked();
@@ -223,7 +223,7 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     vcx.simulate_click(lang_btn.center(), Modifiers::none());
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.lang), UiLang::En);
     vcx.update(|_, _| {
-        assert_eq!(&*gpui_component::locale(), "en");
+        assert_eq!(&*gpui_kit::component::locale(), "en");
     });
 
     let theme_btn = vcx.debug_bounds("btn-theme").unwrap();
@@ -459,7 +459,9 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     assert!(!ws.read_with(&vcx, |w, _| w.show_settings));
 
     // Verify keyboard ZoomIn / ZoomReset actions on the workspace
-    ws.update_in(&mut vcx, |w, window, _| window.focus(&w.focus_handle));
+    ws.update_in(&mut vcx, |w, window, cx| {
+        window.focus(&w.focus_handle, cx);
+    });
     vcx.dispatch_action(ZoomIn);
     vcx.run_until_parked();
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.terminal_font_size), 13);
@@ -542,13 +544,13 @@ async fn three_column_daylight_layout_never_overlaps_or_clips_across_sizes_langu
     }
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodic_send(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         bind_workspace_keys(cx);
     });
 
@@ -556,26 +558,22 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
     cfg.quick_commands.clear();
 
-    let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
-    let window = cx
+    let (window, ws) = cx
         .update(|cx| {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
-            cx.open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    let ws = cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx));
-                    ws_slot = Some(ws.clone());
-                    cx.new(|cx| Root::new(ws, window, cx))
-                },
+                cx,
+                |window, cx| cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx)),
             )
         })
+        .await
         .unwrap();
 
-    let ws = ws_slot.expect("workspace entity");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
 
     // 1. Open virtual loopback port from Left Config Column
@@ -614,7 +612,7 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
         w.set_tx_text("PING", window, cx);
         w.set_periodic_ms_text("25", window, cx);
         w.config.periodic_interval_ms = 25;
-        window.focus(&w.focus_handle);
+        window.focus(&w.focus_handle, cx);
     });
     vcx.dispatch_action(AddComposerToPresets);
     vcx.run_until_parked();
@@ -719,39 +717,35 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
     ws.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         bind_workspace_keys(cx);
     });
 
     let mut cfg = WorkspaceConfig::default();
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
-    let mut ws_slot: Option<Entity<SerialWorkspace>> = None;
-    let window = cx
+    let (window, ws) = cx
         .update(|cx| {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
-            cx.open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    let ws = cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx));
-                    ws_slot = Some(ws.clone());
-                    cx.new(|cx| Root::new(ws, window, cx))
-                },
+                cx,
+                |window, cx| cx.new(|cx| SerialWorkspace::with_config(cfg, false, window, cx)),
             )
         })
+        .await
         .unwrap();
 
-    let ws = ws_slot.expect("workspace entity");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
 
     ws.update_in(&mut vcx, |w, _, cx| w.connect_port(cx));
@@ -928,8 +922,8 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     );
 
     // Verify keyword Search Bar opens via shortcut (FocusFilterInput), finds matches, steps, and closes!
-    ws.update_in(&mut vcx, |w, window, _| {
-        window.focus(&w.focus_handle);
+    ws.update_in(&mut vcx, |w, window, cx| {
+        window.focus(&w.focus_handle, cx);
     });
     vcx.dispatch_action(FocusFilterInput);
     vcx.run_until_parked();
@@ -940,7 +934,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     );
     ws.update_in(&mut vcx, |w, window, cx| {
         w.search_input
-            .update(cx, |i, cx| i.set_value("needle", window, cx));
+            .update(cx, |i, cx| i.replace_all("needle", window, cx));
     });
     vcx.run_until_parked();
     assert!(
@@ -993,22 +987,22 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     vcx.simulate_mouse_move(point(div_x, mid_y), None, Modifiers::none());
     vcx.simulate_mouse_down(
         point(div_x, mid_y),
-        gpui::MouseButton::Left,
+        gpui_kit::MouseButton::Left,
         Modifiers::none(),
     );
     vcx.simulate_mouse_move(
         point(div_x + px(8.), mid_y),
-        Some(gpui::MouseButton::Left),
+        Some(gpui_kit::MouseButton::Left),
         Modifiers::none(),
     );
     vcx.simulate_mouse_move(
         point(div_x + px(48.), mid_y),
-        Some(gpui::MouseButton::Left),
+        Some(gpui_kit::MouseButton::Left),
         Modifiers::none(),
     );
     vcx.simulate_mouse_up(
         point(div_x + px(48.), mid_y),
-        gpui::MouseButton::Left,
+        gpui_kit::MouseButton::Left,
         Modifiers::none(),
     );
     vcx.run_until_parked();
@@ -1026,11 +1020,12 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         "With Word Wrap enabled, overflowing terminal line must wrap into multiple visual rows (logical={logical_lines}, visual={wrapped_vrows})"
     );
     let tty_pane_wrapped = vcx.debug_bounds("term-pane-tty").unwrap();
-    vcx.simulate_event(gpui::ScrollWheelEvent {
+    vcx.simulate_event(gpui_kit::ScrollEvent {
         position: tty_pane_wrapped.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(-60.), px(0.))),
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(-60.), px(0.))),
         modifiers: Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        ..Default::default()
     });
     vcx.run_until_parked();
     assert_eq!(
@@ -1048,13 +1043,17 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         tty_pane_wrapped.left() + px(60.),
         tty_pane_wrapped.top() + px(38.),
     );
-    vcx.simulate_mouse_down(wrap_sel_start, gpui::MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_move(
-        wrap_sel_end,
-        Some(gpui::MouseButton::Left),
+    vcx.simulate_mouse_down(
+        wrap_sel_start,
+        gpui_kit::MouseButton::Left,
         Modifiers::none(),
     );
-    vcx.simulate_mouse_up(wrap_sel_end, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(
+        wrap_sel_end,
+        Some(gpui_kit::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(wrap_sel_end, gpui_kit::MouseButton::Left, Modifiers::none());
     vcx.run_until_parked();
     let wrapped_sel = ws.read_with(&vcx, |w, _| w.selected_terminal_text());
     assert!(
@@ -1075,11 +1074,12 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     );
 
     let tty_pane = vcx.debug_bounds("term-pane-tty").unwrap();
-    vcx.simulate_event(gpui::ScrollWheelEvent {
+    vcx.simulate_event(gpui_kit::ScrollEvent {
         position: tty_pane.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(-60.), px(0.))),
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(-60.), px(0.))),
         modifiers: Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        ..Default::default()
     });
     vcx.run_until_parked();
     assert!(
@@ -1098,9 +1098,13 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     let tty_pane = vcx.debug_bounds("term-pane-tty").unwrap();
     let sel_start = point(tty_pane.left() + px(10.), tty_pane.top() + px(12.));
     let sel_end = point(tty_pane.left() + px(60.), tty_pane.top() + px(12.));
-    vcx.simulate_mouse_down(sel_start, gpui::MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_move(sel_end, Some(gpui::MouseButton::Left), Modifiers::none());
-    vcx.simulate_mouse_up(sel_end, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_down(sel_start, gpui_kit::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(
+        sel_end,
+        Some(gpui_kit::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(sel_end, gpui_kit::MouseButton::Left, Modifiers::none());
     vcx.run_until_parked();
 
     let selected = ws.read_with(&vcx, |w, _| w.selected_terminal_text());
@@ -1110,7 +1114,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     );
 
     // Right-click inside TTY pane -> open context menu -> click Copy Selection
-    vcx.simulate_mouse_down(sel_end, gpui::MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_down(sel_end, gpui_kit::MouseButton::Right, Modifiers::none());
     vcx.run_until_parked();
     assert!(
         vcx.debug_bounds("terminal-context-menu").is_some(),
@@ -1125,7 +1129,7 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     // Right-click -> Paste transmits clipboard text over loopback
     let tx_before_paste = ws.read_with(&vcx, |w, _| w.log_buffer.tx_frames);
     let tty_len_before_paste = ws.read_with(&vcx, |w, _| w.terminal_screen.export_all_text().len());
-    vcx.simulate_mouse_down(sel_end, gpui::MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_down(sel_end, gpui_kit::MouseButton::Right, Modifiers::none());
     vcx.run_until_parked();
     let paste_ctx = vcx.debug_bounds("ctx-term-paste").unwrap();
     vcx.simulate_click(paste_ctx.center(), Modifiers::none());
@@ -1207,8 +1211,8 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
     assert!(saved.contains("串口测试"));
 
     // 4. Keyboard actions + clean disconnect
-    ws.update_in(&mut vcx, |w, window, _| {
-        window.focus(&w.focus_handle);
+    ws.update_in(&mut vcx, |w, window, cx| {
+        window.focus(&w.focus_handle, cx);
     });
     vcx.dispatch_action(ToggleThemeMode);
     assert_eq!(ws.read_with(&vcx, |w, _| w.config.theme), ThemeMode::Dark);
@@ -1230,37 +1234,35 @@ struct InputHarness {
 impl Render for InputHarness {
     fn render(
         &mut self,
-        _window: &mut gpui::Window,
-        _cx: &mut gpui::Context<Self>,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut gpui_kit::Context<Self>,
     ) -> impl IntoElement {
-        gpui::div()
+        gpui_kit::div()
             .size_full()
             .child(Input::new(&self.state).xsmall())
     }
 }
 
-#[gpui::test]
-fn gpui_component_input_utf8_utf16_ime_and_long_line_torture_test(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+#[gpui_kit::test]
+async fn gpui_component_input_utf8_utf16_ime_and_long_line_torture_test(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
 
-    let mut state_slot: Option<Entity<InputState>> = None;
-    let window = cx
+    let (window, harness) = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 let state = cx.new(|cx| {
                     InputState::new(window, cx)
                         .placeholder("Type...")
                         .default_value("A🙂€Z")
                 });
-                state_slot = Some(state.clone());
-                let harness = cx.new(|_| InputHarness { state });
-                cx.new(|cx| Root::new(harness, window, cx))
+                cx.new(|_| InputHarness { state })
             })
         })
+        .await
         .unwrap();
 
-    let state = state_slot.unwrap();
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let state = harness.read_with(cx, |h, _| h.state.clone());
+    let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
 
     state.update_in(&mut vcx, |input, window, cx| {
@@ -1419,37 +1421,33 @@ fn real_posix_pty_hardware_endpoint_roundtrip_and_chunked_file_transfer() {
     session.close();
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 async fn multi_tab_and_live_streaming_disk_log_workflow(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         bind_workspace_keys(cx);
     });
 
     let mut cfg = WorkspaceConfig::default();
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
-    let mut bench_slot: Option<Entity<TabWorkbench>> = None;
-    let window = cx
+    let (window, bench) = cx
         .update(|cx| {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1120.), px(680.)));
-            cx.open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    let bench = cx.new(|cx| TabWorkbench::with_config(cfg, false, window, cx));
-                    bench_slot = Some(bench.clone());
-                    cx.new(|cx| Root::new(bench, window, cx))
-                },
+                cx,
+                |window, cx| cx.new(|cx| TabWorkbench::with_config(cfg, false, window, cx)),
             )
         })
+        .await
         .unwrap();
 
-    let bench = bench_slot.expect("tab workbench");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
 
     assert_eq!(bench.read_with(&vcx, |b, _| b.tabs.len()), 1);
@@ -1531,39 +1529,35 @@ async fn multi_tab_and_live_streaming_disk_log_workflow(cx: &mut TestAppContext)
     tab0.update_in(&mut vcx, |w, _, cx| w.disconnect_port(cx));
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 async fn commercial_ux_proportions_collapsible_sidebars_status_bar_scrollbar_and_presets_workflow(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         bind_workspace_keys(cx);
     });
 
     let mut cfg = WorkspaceConfig::default();
     cfg.serial.port_name = VIRTUAL_LOOPBACK_PORT.to_string();
 
-    let mut bench_slot: Option<Entity<TabWorkbench>> = None;
-    let window = cx
+    let (window, bench) = cx
         .update(|cx| {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1240.), px(760.)));
-            cx.open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    let bench = cx.new(|cx| TabWorkbench::with_config(cfg, false, window, cx));
-                    bench_slot = Some(bench.clone());
-                    cx.new(|cx| Root::new(bench, window, cx))
-                },
+                cx,
+                |window, cx| cx.new(|cx| TabWorkbench::with_config(cfg, false, window, cx)),
             )
         })
+        .await
         .unwrap();
 
-    let bench = bench_slot.expect("tab workbench");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
     let ws = bench.read_with(&vcx, |b, _| b.active_workspace());
 

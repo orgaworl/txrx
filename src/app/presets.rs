@@ -4,7 +4,7 @@ use super::SerialWorkspace;
 use crate::config::{QuickCommand, default_quick_commands};
 use crate::protocol::{LineEnding, TxMode, build_tx_payload_encoded};
 use crate::serial::IoCommand;
-use gpui::{AppContext, Context, PathPromptOptions, Window};
+use gpui_kit::{AppContext, Context, PathPromptOptions, Window};
 use std::path::PathBuf;
 use std::time::Duration;
 

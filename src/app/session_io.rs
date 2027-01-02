@@ -14,7 +14,7 @@ use crate::serial::{IoCommand, IoEvent, ModemLines, SerialSession, discover_port
 use crate::terminal::ByteOrigin;
 use crate::theme::{apply_ui_scale, resolve_is_dark, sync_component_theme_and_locale};
 use crate::ui_widgets::build_display_rows_encoded;
-use gpui::{
+use gpui_kit::{
     AppContext, ClipboardItem, Context, Focusable, PathPromptOptions, ScrollStrategy, Window,
 };
 use std::path::PathBuf;
@@ -246,7 +246,7 @@ impl SerialWorkspace {
 
     pub fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.terminal_capture.focus_handle(cx);
-        window.focus(&handle);
+        window.focus(&handle, cx);
         self.terminal_capture.update(cx, |_, cx| cx.notify());
         cx.notify();
     }

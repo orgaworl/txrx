@@ -10,16 +10,18 @@ use crate::protocol::DisplayMode;
 use crate::serial::VIRTUAL_LOOPBACK_PORT;
 use crate::terminal::{ByteOrigin, TerminalMatch};
 use crate::theme::{SerialPalette, platform_mono_font};
-use gpui::{
-    ClipboardItem, Context, Corner, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, ScrollDelta, ScrollWheelEvent, Styled,
-    Window, canvas, div, prelude::*, px, rems,
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
+    Anchor, ClipboardItem, Context, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, ScrollDelta, ScrollEvent, Styled, Window,
+    canvas, div, prelude::*, px, rems,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::Input;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::resizable::{h_resizable, resizable_panel};
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     pub(super) fn render_center_column(
@@ -110,37 +112,22 @@ impl SerialWorkspace {
                                     })),
                             )
                             .child(
-                                div()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded(px(4.))
-                                    .bg(p.bg_panel)
-                                    .border_1()
-                                    .border_color(p.border)
+                                Tag::secondary()
+                                    .outline()
+                                    .xsmall()
                                     .font_family(platform_mono_font())
-                                    .text_size(rems(0.64))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(p.text_secondary)
-                                    .whitespace_nowrap()
                                     .child(view_badge),
                             )
                             .when(is_rec, |el| {
                                 el.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .rounded(px(4.))
-                                        .bg(p.danger.opacity(0.12))
-                                        .border_1()
-                                        .border_color(p.danger.opacity(0.35))
-                                        .font_family(platform_mono_font())
-                                        .text_size(rems(0.62))
-                                        .text_color(p.danger)
-                                        .whitespace_nowrap()
-                                        .child(div().size(px(5.)).rounded(px(2.5)).bg(p.danger))
-                                        .child(format!("REC · {rec_size_str}")),
+                                    Tag::custom(
+                                        p.danger.opacity(0.12),
+                                        p.danger,
+                                        p.danger.opacity(0.35),
+                                    )
+                                    .xsmall()
+                                    .font_family(platform_mono_font())
+                                    .child(format!("● REC · {rec_size_str}")),
                                 )
                             }),
                     )
@@ -222,7 +209,7 @@ impl SerialWorkspace {
                                     save_btn.outline()
                                 };
                                 div().relative().child(save_btn.dropdown_menu_with_anchor(
-                                    Corner::TopRight,
+                                    Anchor::TopRight,
                                     {
                                         let save_txt = t.save_text_log().to_string();
                                         let save_bin = t.save_raw_bin().to_string();
@@ -447,7 +434,7 @@ impl SerialWorkspace {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    ) -> gpui_kit::AnyElement {
         if self.config.work_mode == WorkMode::Terminal {
             return self
                 .render_interactive_terminal_viewport(window, cx)
@@ -460,7 +447,7 @@ impl SerialWorkspace {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let p = SerialPalette::from_cx(cx, self.config.palette);
         let t = self.i18n();
         let term_focused = self.terminal_capture.focus_handle(cx).is_focused(window);
@@ -468,7 +455,7 @@ impl SerialWorkspace {
         let border_col = if term_focused {
             p.ring
         } else {
-            gpui::transparent_black()
+            gpui_kit::transparent_black()
         };
 
         let header_hint = if self.connection.is_open() {
@@ -554,7 +541,7 @@ impl SerialWorkspace {
                                 .child(
                                     div()
                                         .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
                                         .child(t.empty_state_title()),
                                 )
@@ -695,7 +682,7 @@ impl SerialWorkspace {
                                                 .border_b_1()
                                                 .border_color(p.border)
                                                 .text_size(rems(0.64))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                 .text_color(p.text_muted)
                                                 .child("TTY"),
                                         )
@@ -718,7 +705,7 @@ impl SerialWorkspace {
                                                 .border_b_1()
                                                 .border_color(p.border)
                                                 .text_size(rems(0.64))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                 .text_color(p.text_muted)
                                                 .child("HEX"),
                                         )
@@ -1009,7 +996,8 @@ impl SerialWorkspace {
 
                     // Coalesce consecutive characters in [seg_lo..seg_hi] sharing identical (fg, bg)
                     let hi_clamped = seg_hi.min(char_len);
-                    let mut spans: Vec<(String, gpui::Hsla, Option<gpui::Hsla>)> = Vec::new();
+                    let mut spans: Vec<(String, gpui_kit::Hsla, Option<gpui_kit::Hsla>)> =
+                        Vec::new();
                     for ci in seg_lo..hi_clamped {
                         let ch = c.chars[ci];
                         let fg = if colorize {
@@ -1323,7 +1311,7 @@ impl SerialWorkspace {
                 }),
             )
             // Scroll wheel: synchronized vertical scrolling + independent per-pane horizontal scrolling
-            .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
                 let (mut dx, mut dy) = match ev.delta {
                     ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
                     ScrollDelta::Lines(pt) => (pt.x * 24.0, pt.y * row_h * 2.0),
@@ -1434,10 +1422,11 @@ impl SerialWorkspace {
                     .w(menu_w)
                     .p_1()
                     .gap_0p5()
-                    .rounded(px(6.))
+                    .rounded(px(8.))
                     .bg(p.bg_app)
                     .border_1()
                     .border_color(p.border)
+                    .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(
@@ -1545,7 +1534,7 @@ impl SerialWorkspace {
                                 this.select_all_in_pane(pane, cx);
                             })),
                     )
-                    .child(div().my_0p5().h(px(1.)).w_full().bg(p.border))
+                    .child(Separator::horizontal().my_0p5())
                     .child(
                         Button::new("ctx-term-clear")
                             .debug_selector(|| "ctx-term-clear".to_string())

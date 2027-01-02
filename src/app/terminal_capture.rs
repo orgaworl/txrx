@@ -4,7 +4,7 @@ use super::{
     TermBackspace, TermCopyAll, TermCtrlC, TermCtrlD, TermCtrlZ, TermDown, TermEnter, TermLeft,
     TermPaste, TermRight, TermTab, TermUp,
 };
-use gpui::{
+use gpui_kit::{
     App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId, InteractiveElement,
     IntoElement, LayoutId, ParentElement, Pixels, Point, Render, Style, Styled, Subscription,
@@ -141,13 +141,6 @@ impl EntityInputHandler for TerminalInputCapture {
 
 struct TerminalInputHook {
     capture: Entity<TerminalInputCapture>,
-}
-
-impl IntoElement for TerminalInputHook {
-    type Element = Self;
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for TerminalInputHook {

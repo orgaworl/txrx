@@ -12,15 +12,17 @@ use crate::framing::FramingMode;
 use crate::protocol::{CharEncoding, DisplayMode};
 use crate::theme::{SerialPalette, platform_mono_font};
 use crate::ui_widgets::signal_pill;
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px, rems,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
-use gpui_component::input::Input;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::switch::Switch;
-use gpui_component::{Disableable, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     /// Column 1 (Left, `216px`): Serial Configuration, Encoding, Modem Pins, and Terminal/View Options.
@@ -103,7 +105,7 @@ impl SerialWorkspace {
                             .flex_1()
                             .truncate()
                             .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(t.config_title()),
                     )
@@ -187,8 +189,9 @@ impl SerialWorkspace {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_2p5()
-                    .gap_2()
+                    .px_2p5()
+                    .py_2()
+                    .gap_1p5()
                     .text_xs()
                     // 1. Port Combo
                     .child(
@@ -331,21 +334,20 @@ impl SerialWorkspace {
                             .items_center()
                             .child(div().text_color(p.text_secondary).child(t.data_bits()))
                             .child(
-                                ButtonGroup::new("grp-data-bits")
+                                TabBar::new("grp-data-bits")
+                                    .segmented()
                                     .xsmall()
-                                    .compact()
-                                    .disabled(busy)
-                                    .children(DataBitsSetting::ALL.into_iter().enumerate().map(
-                                        |(ix, db)| {
-                                            let active = ser.data_bits == db;
-                                            Button::new(("db", ix))
-                                                .label(db.label())
-                                                .when(active, |b| b.custom(soft))
-                                                .when(!active, |b| b.outline())
-                                        },
-                                    ))
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                        if let Some(&ix) = ixs.first()
+                                    .selected_index(
+                                        DataBitsSetting::ALL
+                                            .iter()
+                                            .position(|&db| db == ser.data_bits)
+                                            .unwrap_or(3),
+                                    )
+                                    .children(DataBitsSetting::ALL.into_iter().map(|db| {
+                                        Tab::new().label(db.label()).disabled(busy)
+                                    }))
+                                    .on_click(cx.listener(|this, &ix: &usize, _, cx| {
+                                        if !this.connection.is_busy()
                                             && let Some(&db) = DataBitsSetting::ALL.get(ix)
                                         {
                                             this.config.serial.data_bits = db;
@@ -362,22 +364,25 @@ impl SerialWorkspace {
                             .items_center()
                             .child(div().text_color(p.text_secondary).child(t.parity()))
                             .child(
-                                ButtonGroup::new("grp-parity")
+                                TabBar::new("grp-parity")
+                                    .segmented()
                                     .xsmall()
-                                    .compact()
-                                    .disabled(busy)
+                                    .selected_index(
+                                        ParitySetting::ALL
+                                            .iter()
+                                            .position(|&par| par == ser.parity)
+                                            .unwrap_or(0),
+                                    )
                                     .children(ParitySetting::ALL.into_iter().enumerate().map(
                                         |(ix, par)| {
-                                            let active = ser.parity == par;
-                                            Button::new(("par", ix))
+                                            Tab::new()
                                                 .debug_selector(move || format!("par-opt-{ix}"))
                                                 .label(par.label())
-                                                .when(active, |b| b.custom(soft))
-                                                .when(!active, |b| b.outline())
+                                                .disabled(busy)
                                         },
                                     ))
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                        if let Some(&ix) = ixs.first()
+                                    .on_click(cx.listener(|this, &ix: &usize, _, cx| {
+                                        if !this.connection.is_busy()
                                             && let Some(&par) = ParitySetting::ALL.get(ix)
                                         {
                                             this.config.serial.parity = par;
@@ -394,21 +399,20 @@ impl SerialWorkspace {
                             .items_center()
                             .child(div().text_color(p.text_secondary).child(t.stop_bits()))
                             .child(
-                                ButtonGroup::new("grp-stop-bits")
+                                TabBar::new("grp-stop-bits")
+                                    .segmented()
                                     .xsmall()
-                                    .compact()
-                                    .disabled(busy)
-                                    .children(StopBitsSetting::ALL.into_iter().enumerate().map(
-                                        |(ix, sb)| {
-                                            let active = ser.stop_bits == sb;
-                                            Button::new(("sb", ix))
-                                                .label(sb.label())
-                                                .when(active, |b| b.custom(soft))
-                                                .when(!active, |b| b.outline())
-                                        },
-                                    ))
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                        if let Some(&ix) = ixs.first()
+                                    .selected_index(
+                                        StopBitsSetting::ALL
+                                            .iter()
+                                            .position(|&sb| sb == ser.stop_bits)
+                                            .unwrap_or(0),
+                                    )
+                                    .children(StopBitsSetting::ALL.into_iter().map(|sb| {
+                                        Tab::new().label(sb.label()).disabled(busy)
+                                    }))
+                                    .on_click(cx.listener(|this, &ix: &usize, _, cx| {
+                                        if !this.connection.is_busy()
                                             && let Some(&sb) = StopBitsSetting::ALL.get(ix)
                                         {
                                             this.config.serial.stop_bits = sb;
@@ -425,26 +429,25 @@ impl SerialWorkspace {
                             .items_center()
                             .child(div().text_color(p.text_secondary).child(t.flow_ctrl()))
                             .child(
-                                ButtonGroup::new("grp-flow")
+                                TabBar::new("grp-flow")
+                                    .segmented()
                                     .xsmall()
-                                    .compact()
-                                    .disabled(busy)
-                                    .children(FlowControlSetting::ALL.into_iter().enumerate().map(
-                                        |(ix, fl)| {
-                                            let short = match fl {
-                                                FlowControlSetting::None => "None",
-                                                FlowControlSetting::Software => "XON",
-                                                FlowControlSetting::Hardware => "RTS",
-                                            };
-                                            let active = ser.flow_control == fl;
-                                            Button::new(("fl", ix))
-                                                .label(short)
-                                                .when(active, |b| b.custom(soft))
-                                                .when(!active, |b| b.outline())
-                                        },
-                                    ))
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, _, cx| {
-                                        if let Some(&ix) = ixs.first()
+                                    .selected_index(
+                                        FlowControlSetting::ALL
+                                            .iter()
+                                            .position(|&fl| fl == ser.flow_control)
+                                            .unwrap_or(0),
+                                    )
+                                    .children(FlowControlSetting::ALL.into_iter().map(|fl| {
+                                        let short = match fl {
+                                            FlowControlSetting::None => "None",
+                                            FlowControlSetting::Software => "XON",
+                                            FlowControlSetting::Hardware => "RTS",
+                                        };
+                                        Tab::new().label(short).disabled(busy)
+                                    }))
+                                    .on_click(cx.listener(|this, &ix: &usize, _, cx| {
+                                        if !this.connection.is_busy()
                                             && let Some(&fl) = FlowControlSetting::ALL.get(ix)
                                         {
                                             this.config.serial.flow_control = fl;
@@ -530,7 +533,7 @@ impl SerialWorkspace {
                                 div()
                                     .text_size(rems(0.68))
                                     .text_color(p.text_muted)
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(t.pins_section_title()),
                             )
                             .child(
@@ -586,15 +589,15 @@ impl SerialWorkspace {
                     .child(
                         v_flex()
                             .w_full()
-                            .pt_2()
-                            .gap_2()
+                            .pt_1p5()
+                            .gap_1p5()
                             .border_t_1()
                             .border_color(p.border)
                             .child(
                                 div()
                                     .text_size(rems(0.68))
                                     .text_color(p.text_muted)
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(t.view_section_title()),
                             )
                             // Mode Row: Label + [ 终端 | 分帧 ] segmented control
@@ -609,33 +612,28 @@ impl SerialWorkspace {
                                             .child(t.work_mode_label()),
                                     )
                                     .child(
-                                        ButtonGroup::new("work-mode-tabs")
+                                        TabBar::new("work-mode-tabs")
+                                            .segmented()
                                             .xsmall()
-                                            .compact()
+                                            .selected_index(usize::from(!is_terminal))
                                             .child(
-                                                Button::new("mode-term-btn")
+                                                Tab::new()
                                                     .debug_selector(|| "mode-terminal".to_string())
-                                                    .label(t.mode_terminal())
-                                                    .when(is_terminal, |b| b.custom(soft))
-                                                    .when(!is_terminal, |b| b.outline()),
+                                                    .label(t.mode_terminal()),
                                             )
                                             .child(
-                                                Button::new("mode-dir-btn")
+                                                Tab::new()
                                                     .debug_selector(|| "mode-direct".to_string())
-                                                    .label(t.mode_direct())
-                                                    .when(!is_terminal, |b| b.custom(soft))
-                                                    .when(is_terminal, |b| b.outline()),
+                                                    .label(t.mode_direct()),
                                             )
                                             .on_click(cx.listener(
-                                                |this, ixs: &Vec<usize>, window, cx| {
-                                                    if let Some(&ix) = ixs.first() {
-                                                        let mode = if ix == 0 {
-                                                            WorkMode::Terminal
-                                                        } else {
-                                                            WorkMode::Direct
-                                                        };
-                                                        this.set_work_mode(mode, window, cx);
-                                                    }
+                                                |this, &ix: &usize, window, cx| {
+                                                    let mode = if ix == 0 {
+                                                        WorkMode::Terminal
+                                                    } else {
+                                                        WorkMode::Direct
+                                                    };
+                                                    this.set_work_mode(mode, window, cx);
                                                 },
                                             )),
                                     ),
@@ -824,23 +822,26 @@ impl SerialWorkspace {
                                             .child(
                                                 h_flex()
                                                     .gap_1()
-                                                    .font_family(platform_mono_font())
-                                                    .text_size(px(10.))
+                                                    .items_center()
                                                     .child(
-                                                        div()
-                                                            .px_1()
-                                                            .rounded(px(3.))
-                                                            .bg(p.rx.opacity(0.14))
-                                                            .text_color(p.rx)
-                                                            .child("RX"),
+                                                        Tag::custom(
+                                                            p.rx.opacity(0.14),
+                                                            p.rx,
+                                                            p.rx.opacity(0.32),
+                                                        )
+                                                        .xsmall()
+                                                        .font_family(platform_mono_font())
+                                                        .child("RX"),
                                                     )
                                                     .child(
-                                                        div()
-                                                            .px_1()
-                                                            .rounded(px(3.))
-                                                            .bg(p.tx.opacity(0.14))
-                                                            .text_color(p.tx)
-                                                            .child("TX"),
+                                                        Tag::custom(
+                                                            p.tx.opacity(0.14),
+                                                            p.tx,
+                                                            p.tx.opacity(0.32),
+                                                        )
+                                                        .xsmall()
+                                                        .font_family(platform_mono_font())
+                                                        .child("TX"),
                                                     ),
                                             ),
                                     )

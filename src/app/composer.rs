@@ -6,16 +6,18 @@ use super::{
 };
 use crate::protocol::{ChecksumAlgo, LineEnding, TxMode, build_tx_payload_encoded};
 use crate::theme::{SerialPalette, platform_mono_font};
-use gpui::{
-    Context, Corner, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled, div,
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
+    Anchor, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled, div,
     prelude::*, px, rems,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
-use gpui_component::input::Input;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::progress::Progress;
-use gpui_component::switch::Switch;
-use gpui_component::{Disableable, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     pub(super) fn render_manual_send_panel(
@@ -87,40 +89,35 @@ impl SerialWorkspace {
                             .gap_1()
                             .items_center()
                             .child(
-                                ButtonGroup::new("tx-mode-tabs")
+                                TabBar::new("tx-mode-tabs")
+                                    .segmented()
                                     .xsmall()
-                                    .compact()
+                                    .selected_index(usize::from(is_hex_tx))
                                     .child(
-                                        Button::new("tx-mode-ascii")
+                                        Tab::new()
                                             .debug_selector(|| "tx-mode-ascii".to_string())
-                                            .label(t.view_text())
-                                            .when(!is_hex_tx, |b| b.custom(soft))
-                                            .when(is_hex_tx, |b| b.outline()),
+                                            .label(t.view_text()),
                                     )
                                     .child(
-                                        Button::new("tx-mode-hex")
+                                        Tab::new()
                                             .debug_selector(|| "tx-mode-hex".to_string())
-                                            .label("HEX")
-                                            .when(is_hex_tx, |b| b.custom(soft))
-                                            .when(!is_hex_tx, |b| b.outline()),
+                                            .label("HEX"),
                                     )
-                                    .on_click(cx.listener(|this, ixs: &Vec<usize>, window, cx| {
-                                        if let Some(&ix) = ixs.first() {
-                                            let mode = if ix == 1 {
-                                                TxMode::Hex
-                                            } else {
-                                                TxMode::Ascii
-                                            };
-                                            this.config.tx_mode = mode;
-                                            let ph = Self::tx_placeholder_for(mode, this.i18n());
-                                            this.tx_input.update(cx, |i, cx| {
-                                                i.set_placeholder(ph, window, cx)
-                                            });
-                                            let raw = this.tx_input.read(cx).value().to_string();
-                                            this.sync_tx_validation_state(&raw);
-                                            this.persist_config();
-                                            cx.notify();
-                                        }
+                                    .on_click(cx.listener(|this, &ix: &usize, window, cx| {
+                                        let mode = if ix == 1 {
+                                            TxMode::Hex
+                                        } else {
+                                            TxMode::Ascii
+                                        };
+                                        this.config.tx_mode = mode;
+                                        let ph = Self::tx_placeholder_for(mode, this.i18n());
+                                        this.tx_input.update(cx, |i, cx| {
+                                            i.set_placeholder(ph, window, cx)
+                                        });
+                                        let raw = this.tx_input.read(cx).value().to_string();
+                                        this.sync_tx_validation_state(&raw);
+                                        this.persist_config();
+                                        cx.notify();
                                     })),
                             )
                             .child(
@@ -131,7 +128,7 @@ impl SerialWorkspace {
                                         .compact()
                                         .outline()
                                         .label(current_eol.short_label())
-                                        .dropdown_menu_with_anchor(Corner::BottomLeft, {
+                                        .dropdown_menu_with_anchor(Anchor::BottomLeft, {
                                             let ws = ws.clone();
                                             move |mut menu, _, _| {
                                                 for eol in LineEnding::ALL {
@@ -175,7 +172,7 @@ impl SerialWorkspace {
                                         .when(current_crc != ChecksumAlgo::None, |b| b.custom(soft))
                                         .when(current_crc == ChecksumAlgo::None, |b| b.outline())
                                         .label(crc_badge)
-                                        .dropdown_menu_with_anchor(Corner::BottomLeft, {
+                                        .dropdown_menu_with_anchor(Anchor::BottomLeft, {
                                             let ws = ws.clone();
                                             let esc_label = t.escapes();
                                             move |mut menu, _, _| {
@@ -272,7 +269,7 @@ impl SerialWorkspace {
                                         .icon(IconName::GalleryVerticalEnd)
                                         .tooltip(t.tip_history())
                                         .disabled(history_snapshot.is_empty())
-                                        .dropdown_menu_with_anchor(Corner::BottomRight, {
+                                        .dropdown_menu_with_anchor(Anchor::BottomRight, {
                                             move |mut menu, _, _| {
                                                 menu = menu
                                                     .scrollable(true)
@@ -308,7 +305,11 @@ impl SerialWorkspace {
                                 h_flex()
                                     .gap_1()
                                     .items_center()
-                                    .child(div().w(px(48.)).child(Progress::new().value(pct)))
+                                    .child(
+                                        div()
+                                            .w(px(48.))
+                                            .child(Progress::new("file-tx-progress").value(pct)),
+                                    )
                                     .child(
                                         Button::new("btn-cancel-file")
                                             .xsmall()
@@ -334,17 +335,10 @@ impl SerialWorkspace {
                             })
                             .when_some(tx_byte_preview, |el, len| {
                                 el.child(
-                                    div()
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .rounded(px(3.))
-                                        .bg(p.bg_app)
-                                        .border_1()
-                                        .border_color(p.border)
+                                    Tag::secondary()
+                                        .outline()
+                                        .xsmall()
                                         .font_family(platform_mono_font())
-                                        .text_size(rems(0.62))
-                                        .text_color(p.text_muted)
-                                        .whitespace_nowrap()
                                         .child(format!("{len} B")),
                                 )
                             })
@@ -416,27 +410,39 @@ impl SerialWorkspace {
                                     }
                                 }
                             }))
+                            .when(is_hex_tx, |el| {
+                                el.child(
+                                    Tag::custom(
+                                        p.primary.opacity(0.14),
+                                        p.primary,
+                                        p.primary.opacity(0.32),
+                                    )
+                                    .xsmall()
+                                    .mr_1()
+                                    .font_family(platform_mono_font())
+                                    .child("HEX"),
+                                )
+                            })
                             .child(
-                                Input::new(&self.tx_input)
+                                Textarea::new(&self.tx_input)
                                     .flex_1()
                                     .w_full()
                                     .small()
-                                    .cleanable(true)
-                                    .when(is_hex_tx, |el| {
-                                        el.prefix(
-                                            div()
-                                                .px_1()
-                                                .rounded(px(3.))
-                                                .bg(p.primary.opacity(0.14))
-                                                .font_family(platform_mono_font())
-                                                .text_size(px(10.))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(p.primary)
-                                                .child("HEX"),
-                                        )
-                                    })
                                     .when(self.tx_invalid, |el| el.border_color(p.danger)),
-                            ),
+                            )
+                            .when(!raw_tx.is_empty(), |el| {
+                                el.child(
+                                    Button::new("btn-clear-tx")
+                                        .xsmall()
+                                        .compact()
+                                        .ghost()
+                                        .ml_0p5()
+                                        .icon(IconName::Close)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.set_tx_text("", window, cx);
+                                        })),
+                                )
+                            }),
                     )
                     .child(
                         Button::new("btn-send-now")

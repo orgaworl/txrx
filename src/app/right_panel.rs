@@ -4,14 +4,16 @@ use super::SerialWorkspace;
 use crate::config::QuickCommand;
 use crate::protocol::{ChecksumAlgo, LineEnding, TxMode};
 use crate::theme::{SerialPalette, platform_mono_font};
-use gpui::{
-    Context, Corner, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
+    Anchor, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
     Styled, div, prelude::*, px, rems,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
-use gpui_component::input::Input;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 impl SerialWorkspace {
     pub(super) fn render_right_presets_column(
@@ -60,12 +62,13 @@ impl SerialWorkspace {
                 let editor_card = v_flex()
                     .id(("preset-editor-card", idx))
                     .debug_selector(|| "preset-inline-editor".to_string())
-                    .p_2()
+                    .p_2p5()
                     .gap_1p5()
-                    .rounded(px(5.))
+                    .rounded(px(8.))
                     .bg(p.bg_app)
                     .border_1()
                     .border_color(p.primary)
+                    .shadow_sm()
                     .text_xs()
                     .child(Input::new(&self.quick_name_input).xsmall())
                     .child(Input::new(&self.quick_payload_input).xsmall())
@@ -231,12 +234,13 @@ impl SerialWorkspace {
             let card = v_flex()
                 .id(("preset-card", idx))
                 .debug_selector(move || format!("preset-card-{idx}"))
-                .p_2()
+                .p_2p5()
                 .gap_1p5()
-                .rounded(px(5.))
+                .rounded(px(8.))
                 .bg(p.bg_app)
                 .border_1()
                 .border_color(if is_running { p.success } else { p.border })
+                .shadow_2xs()
                 // Line 1: Preset Name + Format Tag + Edit & Delete buttons
                 .child(
                     h_flex()
@@ -246,25 +250,21 @@ impl SerialWorkspace {
                         .child(
                             h_flex()
                                 .gap_1()
+                                .items_center()
                                 .min_w_0()
                                 .flex_1()
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                                         .text_color(p.text_primary)
                                         .truncate()
                                         .child(cmd.name.clone()),
                                 )
                                 .child(
-                                    div()
-                                        .px_1()
-                                        .rounded(px(2.))
-                                        .bg(p.bg_panel)
+                                    Tag::secondary()
+                                        .xsmall()
                                         .font_family(platform_mono_font())
-                                        .text_size(px(9.5))
-                                        .text_color(p.text_muted)
-                                        .whitespace_nowrap()
                                         .child(fmt_badge),
                                 ),
                         )
@@ -317,7 +317,7 @@ impl SerialWorkspace {
                         .rounded(px(3.))
                         .bg(p.bg_panel)
                         .border_1()
-                        .border_color(gpui::transparent_black())
+                        .border_color(gpui_kit::transparent_black())
                         .hover(move |s| s.border_color(p.border).bg(p.bg_hover))
                         .cursor_pointer()
                         .font_family(platform_mono_font())
@@ -343,36 +343,30 @@ impl SerialWorkspace {
                         .items_center()
                         .gap_1()
                         .child(
-                            ButtonGroup::new(("preset-mode-grp", idx))
+                            TabBar::new(("preset-mode-grp", idx))
+                                .segmented()
                                 .xsmall()
-                                .compact()
+                                .selected_index(usize::from(cmd.periodic))
                                 .child(
-                                    Button::new(("pm-man", idx))
+                                    Tab::new()
                                         .debug_selector(move || format!("preset-manual-{idx}"))
-                                        .label(t.manual_short())
-                                        .when(!cmd.periodic, |b| b.custom(soft))
-                                        .when(cmd.periodic, |b| b.outline()),
+                                        .label(t.manual_short()),
                                 )
                                 .child(
-                                    Button::new(("pm-per", idx))
+                                    Tab::new()
                                         .debug_selector(move || format!("preset-periodic-{idx}"))
-                                        .label(t.periodic_short())
-                                        .when(cmd.periodic, |b| b.custom(soft))
-                                        .when(!cmd.periodic, |b| b.outline()),
+                                        .label(t.periodic_short()),
                                 )
-                                .on_click(cx.listener(move |this, ixs: &Vec<usize>, _, cx| {
-                                    if let Some(&choice) = ixs.first() {
-                                        let want_periodic = choice == 1;
-                                        if !want_periodic {
-                                            this.stop_preset_timer(idx);
-                                        }
-                                        if let Some(slot) = this.config.quick_commands.get_mut(idx)
-                                        {
-                                            slot.periodic = want_periodic;
-                                            this.persist_config();
-                                        }
-                                        cx.notify();
+                                .on_click(cx.listener(move |this, &choice: &usize, _, cx| {
+                                    let want_periodic = choice == 1;
+                                    if !want_periodic {
+                                        this.stop_preset_timer(idx);
                                     }
+                                    if let Some(slot) = this.config.quick_commands.get_mut(idx) {
+                                        slot.periodic = want_periodic;
+                                        this.persist_config();
+                                    }
+                                    cx.notify();
                                 })),
                         )
                         .child(if !cmd.periodic {
@@ -444,7 +438,7 @@ impl SerialWorkspace {
                             .flex_1()
                             .truncate()
                             .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(format!("{} ({count})", t.presets_title())),
                     )
@@ -483,7 +477,7 @@ impl SerialWorkspace {
                                         .ghost()
                                         .icon(IconName::Ellipsis)
                                         .tooltip(t.tip_preset_more())
-                                        .dropdown_menu_with_anchor(Corner::TopRight, {
+                                        .dropdown_menu_with_anchor(Anchor::TopRight, {
                                             let imp_lbl = t.import_presets().to_string();
                                             let exp_lbl = t.export_presets().to_string();
                                             let rst_lbl = t.restore_default_presets().to_string();

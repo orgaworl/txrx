@@ -2,7 +2,8 @@
 
 use crate::config::KeybindingsConfig;
 use crate::i18n::I18n;
-use gpui::{App, KeyBinding, Keystroke, NoAction, actions};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction, actions};
+use std::rc::Rc;
 
 actions!(
     serial_workspace,
@@ -297,61 +298,18 @@ pub fn bind_workspace_keys(cx: &mut App) {
     bind_workspace_keys_with(&KeybindingsConfig::default(), cx);
 }
 
+fn dynamic_binding(
+    spec: &str,
+    action: &impl Action,
+    context: Option<&str>,
+    cx: &App,
+) -> Option<KeyBinding> {
+    let predicate = context.and_then(|c| KeyBindingContextPredicate::parse(c).ok().map(Rc::new));
+    KeyBinding::load(spec, action.boxed_clone(), predicate, false, None, cx).ok()
+}
+
 pub fn bind_workspace_keys_with(kb: &KeybindingsConfig, cx: &mut App) {
-    cx.bind_keys([
-        // Bottom manual input box overrides (`TxComposer > Input` takes precedence over `Input`'s Enter)
-        KeyBinding::new(
-            kb.tx_send.as_str(),
-            TxComposerSend,
-            Some("TxComposer > Input"),
-        ),
-        KeyBinding::new(
-            kb.tx_newline.as_str(),
-            TxComposerNewline,
-            Some("TxComposer > Input"),
-        ),
-        // Customizable SerialWorkspace shortcuts
-        KeyBinding::new(
-            kb.toggle_connection.as_str(),
-            ToggleConnection,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            kb.add_to_presets.as_str(),
-            AddComposerToPresets,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            kb.switch_work_mode.as_str(),
-            SwitchWorkMode,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            kb.clear_terminal.as_str(),
-            ClearTerminal,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            kb.export_log.as_str(),
-            ExportTextLog,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            kb.find_in_log.as_str(),
-            FocusFilterInput,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(kb.focus_tx.as_str(), FocusTxInput, Some("SerialWorkspace")),
-        KeyBinding::new(
-            kb.refresh_ports.as_str(),
-            RefreshPortList,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            kb.open_settings.as_str(),
-            OpenSettings,
-            Some("SerialWorkspace"),
-        ),
+    let mut bindings = vec![
         // Standard fixed helpers
         KeyBinding::new("cmd-=", ZoomIn, Some("SerialWorkspace")),
         KeyBinding::new("cmd-+", ZoomIn, Some("SerialWorkspace")),
@@ -398,51 +356,95 @@ pub fn bind_workspace_keys_with(kb: &KeybindingsConfig, cx: &mut App) {
         KeyBinding::new("ctrl-shift-v", TermPaste, Some("TerminalCapture")),
         KeyBinding::new("cmd-c", TermCopyAll, Some("TerminalCapture")),
         KeyBinding::new("ctrl-shift-c", TermCopyAll, Some("TerminalCapture")),
-    ]);
+    ];
+
+    // Bottom manual input box overrides (`TxComposer > Input` takes precedence over `Input`'s Enter)
+    // and customizable SerialWorkspace shortcuts loaded dynamically from user config.
+    let dynamic_specs: [(&str, Box<dyn Action>, Option<&str>); 11] = [
+        (
+            &kb.tx_send,
+            TxComposerSend.boxed_clone(),
+            Some("TxComposer > Input"),
+        ),
+        (
+            &kb.tx_newline,
+            TxComposerNewline.boxed_clone(),
+            Some("TxComposer > Input"),
+        ),
+        (
+            &kb.toggle_connection,
+            ToggleConnection.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.add_to_presets,
+            AddComposerToPresets.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.switch_work_mode,
+            SwitchWorkMode.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.clear_terminal,
+            ClearTerminal.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.export_log,
+            ExportTextLog.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.find_in_log,
+            FocusFilterInput.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.focus_tx,
+            FocusTxInput.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.refresh_ports,
+            RefreshPortList.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+        (
+            &kb.open_settings,
+            OpenSettings.boxed_clone(),
+            Some("SerialWorkspace"),
+        ),
+    ];
+    for (spec, action, ctx) in dynamic_specs {
+        let predicate = ctx.and_then(|c| KeyBindingContextPredicate::parse(c).ok().map(Rc::new));
+        if let Ok(binding) = KeyBinding::load(spec, action, predicate, false, None, cx) {
+            bindings.push(binding);
+        }
+    }
+    cx.bind_keys(bindings);
 }
 
 /// Unbinds old workspace shortcut specs and installs the updated keymap live.
 pub fn rebind_workspace_keys(old: &KeybindingsConfig, new: &KeybindingsConfig, cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new(old.tx_send.as_str(), NoAction, Some("TxComposer > Input")),
-        KeyBinding::new(
-            old.tx_newline.as_str(),
-            NoAction,
-            Some("TxComposer > Input"),
-        ),
-        KeyBinding::new(
-            old.toggle_connection.as_str(),
-            NoAction,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            old.add_to_presets.as_str(),
-            NoAction,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            old.switch_work_mode.as_str(),
-            NoAction,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            old.clear_terminal.as_str(),
-            NoAction,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(old.export_log.as_str(), NoAction, Some("SerialWorkspace")),
-        KeyBinding::new(old.find_in_log.as_str(), NoAction, Some("SerialWorkspace")),
-        KeyBinding::new(old.focus_tx.as_str(), NoAction, Some("SerialWorkspace")),
-        KeyBinding::new(
-            old.refresh_ports.as_str(),
-            NoAction,
-            Some("SerialWorkspace"),
-        ),
-        KeyBinding::new(
-            old.open_settings.as_str(),
-            NoAction,
-            Some("SerialWorkspace"),
-        ),
-    ]);
+    let unbind_specs = [
+        (old.tx_send.as_str(), Some("TxComposer > Input")),
+        (old.tx_newline.as_str(), Some("TxComposer > Input")),
+        (old.toggle_connection.as_str(), Some("SerialWorkspace")),
+        (old.add_to_presets.as_str(), Some("SerialWorkspace")),
+        (old.switch_work_mode.as_str(), Some("SerialWorkspace")),
+        (old.clear_terminal.as_str(), Some("SerialWorkspace")),
+        (old.export_log.as_str(), Some("SerialWorkspace")),
+        (old.find_in_log.as_str(), Some("SerialWorkspace")),
+        (old.focus_tx.as_str(), Some("SerialWorkspace")),
+        (old.refresh_ports.as_str(), Some("SerialWorkspace")),
+        (old.open_settings.as_str(), Some("SerialWorkspace")),
+    ];
+    let unbinds: Vec<KeyBinding> = unbind_specs
+        .into_iter()
+        .filter_map(|(spec, ctx)| dynamic_binding(spec, &NoAction, ctx, cx))
+        .collect();
+    cx.bind_keys(unbinds);
     bind_workspace_keys_with(new, cx);
 }

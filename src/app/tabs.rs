@@ -9,13 +9,14 @@ use crate::config::{WorkMode, WorkspaceConfig};
 use crate::protocol::DisplayMode;
 use crate::theme::SerialPalette;
 use crate::updater::UpdateStatus;
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
     App, Context, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Render, Styled, Subscription, Window, div, prelude::*, px, rems,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
 
 /// Top-level multi-tab container allowing concurrent connections to multiple serial ports.
 pub struct TabWorkbench {
@@ -213,14 +214,14 @@ impl TabWorkbench {
         cx.notify();
     }
 
-    fn focus_active_tab(&self, window: &mut Window, cx: &App) {
+    fn focus_active_tab(&self, window: &mut Window, cx: &mut App) {
         let ws = self.active_workspace();
         let handle = if ws.read(cx).config.work_mode == WorkMode::Terminal {
             ws.read(cx).terminal_capture.focus_handle(cx)
         } else {
             ws.read(cx).tx_input.focus_handle(cx)
         };
-        window.focus(&handle);
+        window.focus(&handle, cx);
     }
 
     fn resubscribe_tabs(&mut self, cx: &mut Context<Self>) {
@@ -354,15 +355,16 @@ impl Render for TabWorkbench {
                     .px_2()
                     .gap_1p5()
                     .items_center()
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .cursor_pointer()
                     .border_1()
                     .border_color(if is_active {
                         p.border
                     } else {
-                        gpui::transparent_black()
+                        gpui_kit::transparent_black()
                     })
                     .bg(if is_active { p.bg_app } else { p.bg_header })
+                    .when(is_active, |el| el.shadow_2xs())
                     .hover(|s| s.bg(if is_active { p.bg_app } else { p.bg_hover }))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -418,9 +420,9 @@ impl Render for TabWorkbench {
                             .truncate()
                             .text_size(rems(0.7))
                             .font_weight(if is_active {
-                                gpui::FontWeight::MEDIUM
+                                gpui_kit::FontWeight::MEDIUM
                             } else {
-                                gpui::FontWeight::NORMAL
+                                gpui_kit::FontWeight::NORMAL
                             })
                             .text_color(if is_active {
                                 p.text_primary
@@ -487,15 +489,6 @@ impl Render for TabWorkbench {
                 div()
                     .id("btn-tab-update-badge")
                     .debug_selector(|| "btn-tab-update-badge".to_string())
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(10.))
-                    .bg(badge_color.opacity(0.14))
-                    .border_1()
-                    .border_color(badge_color.opacity(0.35))
-                    .text_size(rems(0.66))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(badge_color)
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -509,7 +502,16 @@ impl Render for TabWorkbench {
                             });
                         }),
                     )
-                    .child(badge_text),
+                    .child(
+                        Tag::custom(
+                            badge_color.opacity(0.14),
+                            badge_color,
+                            badge_color.opacity(0.35),
+                        )
+                        .xsmall()
+                        .rounded_full()
+                        .child(badge_text),
+                    ),
             );
         }
 

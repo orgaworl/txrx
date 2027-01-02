@@ -1,10 +1,10 @@
-//! Orthogonal 2×3 theme integration (`Light`/`Dark` × `Default`/`Nord`/`One Dark`) with `gpui-component`.
+//! Orthogonal 2×3 theme integration (`Light`/`Dark` × `Default`/`Nord`/`One Dark`) with `gpui-kit`.
 
 use crate::config::{ThemeMode, ThemePalette};
 use crate::i18n::UiLang;
-use gpui::{App, Hsla, Window, WindowAppearance, px, rgb, rgba};
-use gpui_component::button::ButtonCustomVariant;
-use gpui_component::{ActiveTheme, Theme, ThemeMode as ComponentThemeMode};
+use gpui_kit::component::button::ButtonCustomVariant;
+use gpui_kit::component::{ActiveTheme, Theme, ThemeMode as ComponentThemeMode};
+use gpui_kit::{App, Hsla, Window, WindowAppearance, px, rgb, rgba};
 
 /// Platform-optimal monospace font stack for HEX dumps and UART terminal output.
 pub fn platform_mono_font() -> &'static str {
@@ -43,7 +43,7 @@ pub fn sync_component_theme_and_locale(
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
-    gpui_component::set_locale(match lang.resolved() {
+    gpui_kit::component::set_locale(match lang.resolved() {
         UiLang::Zh => "zh-CN",
         UiLang::En | UiLang::System => "en",
     });
@@ -62,8 +62,9 @@ pub fn sync_component_theme_and_locale(
     Theme::change(comp_mode, window, cx);
 
     let theme = Theme::global_mut(cx);
-    theme.shadow = false;
-    theme.radius = px(5.0);
+    theme.shadow = true;
+    theme.radius = px(6.0);
+    theme.radius_lg = px(10.0);
 
     if !is_dark {
         match palette {
@@ -286,6 +287,35 @@ pub fn sync_component_theme_and_locale(
             }
         }
     }
+
+    // Propagate palette colors into GPUI Kit 1.2 component-specific surface & button tokens
+    theme.button_primary = theme.primary;
+    theme.button_primary_hover = theme.primary_hover;
+    theme.button_primary_active = theme.primary_active;
+    theme.button_primary_foreground = theme.primary_foreground;
+    theme.button_secondary = theme.secondary;
+    theme.button_secondary_hover = theme.secondary_hover;
+    theme.button_secondary_active = theme.secondary_active;
+    theme.button_secondary_foreground = theme.foreground;
+    theme.button_danger = theme.danger;
+    theme.button_danger_hover = theme.danger_hover;
+    theme.button_danger_active = theme.danger_hover;
+    theme.button_danger_foreground = rgb(0xFFFFFF).into();
+    theme.button_warning = theme.warning;
+    theme.button_warning_hover = theme.warning.opacity(0.9);
+    theme.button_warning_active = theme.warning.opacity(0.82);
+    theme.button_success = theme.success;
+    theme.button_success_hover = theme.success.opacity(0.9);
+    theme.button_success_active = theme.success.opacity(0.82);
+    theme.tab_bar_segmented = theme.tab_bar;
+    theme.tab_foreground = theme.muted_foreground;
+    theme.sidebar = theme.secondary;
+    theme.sidebar_border = theme.border;
+    theme.sidebar_foreground = theme.foreground;
+    theme.group_box = theme.secondary;
+    theme.group_box_foreground = theme.foreground;
+    theme.status_bar = theme.title_bar;
+    theme.status_bar_border = theme.border;
 }
 
 /// Baseline visual multiplier that maps user-facing `100%` UI scale to a comfortable
@@ -298,13 +328,14 @@ pub fn effective_ui_scale(scale_percent: u16) -> f32 {
     ((scale_percent.clamp(80, 150) as f32) / 100.0) * BASE_UI_SCALE
 }
 
-/// Applies global UI scaling (`80%`–`150%`) to GPUI's root `rem` unit and `gpui-component` theme metrics.
+/// Applies global UI scaling (`80%`–`150%`) to GPUI's root `rem` unit and `gpui-kit` theme metrics.
 pub fn apply_ui_scale(scale_percent: u16, window: Option<&mut Window>, cx: &mut App) {
     let scale = effective_ui_scale(scale_percent);
     let theme = Theme::global_mut(cx);
     theme.font_size = px(16.0 * scale);
     theme.mono_font_size = px(13.0 * scale);
-    theme.radius = px(5.0 * scale);
+    theme.radius = px(6.0 * scale);
+    theme.radius_lg = px(10.0 * scale);
     if let Some(window) = window {
         window.set_rem_size(px(16.0 * scale));
         window.refresh();
@@ -376,50 +407,44 @@ impl SerialPalette {
         }
     }
 
-    /// Subtle, calm active style for secondary option toggles (Data/Parity/Stop/Flow,
-    /// Manual/Timer, Terminal/Framed, Text/HEX) so primary CTAs (`Open Port`, `Send`) stand out.
+    /// Subtle, calm active style for independent multi-select toggles (TTY, HEX)
+    /// so primary CTAs (`Open Port`, `Send`) stand out cleanly.
     pub fn soft_toggle_variant(&self, cx: &App) -> ButtonCustomVariant {
         if !self.is_dark {
             match self.palette {
                 ThemePalette::Default => ButtonCustomVariant::new(cx)
-                    .color(rgb(0xE6ECF5).into())
-                    .foreground(rgb(0x233B66).into())
-                    .border(rgb(0xBFCDE0).into())
-                    .hover(rgb(0xDCE4F0).into())
-                    .active(rgb(0xD0DCEB).into()),
+                    .color(rgb(0x2F6FED).into())
+                    .foreground(rgb(0x1D4ED8).into())
+                    .hover(rgba(0x2F6FED2E).into())
+                    .active(rgba(0x2F6FED3D).into()),
                 ThemePalette::Nord => ButtonCustomVariant::new(cx)
-                    .color(rgb(0xDCE4EE).into())
+                    .color(rgb(0x5E81AC).into())
                     .foreground(rgb(0x2E3440).into())
-                    .border(rgb(0xB4C4D8).into())
-                    .hover(rgb(0xD2DCE8).into())
-                    .active(rgb(0xC8D4E3).into()),
+                    .hover(rgba(0x5E81AC30).into())
+                    .active(rgba(0x5E81AC40).into()),
                 ThemePalette::OneDark => ButtonCustomVariant::new(cx)
-                    .color(rgb(0xE4EBF8).into())
+                    .color(rgb(0x4078F2).into())
                     .foreground(rgb(0x2C509E).into())
-                    .border(rgb(0xBCCBF0).into())
-                    .hover(rgb(0xDAE4F6).into())
-                    .active(rgb(0xCEDCF3).into()),
+                    .hover(rgba(0x4078F22E).into())
+                    .active(rgba(0x4078F23D).into()),
             }
         } else {
             match self.palette {
                 ThemePalette::Default => ButtonCustomVariant::new(cx)
-                    .color(rgb(0x283244).into())
-                    .foreground(rgb(0xE2E8F0).into())
-                    .border(rgb(0x3B82F6).into())
-                    .hover(rgb(0x303D54).into())
-                    .active(rgb(0x303D54).into()),
+                    .color(rgb(0x3B82F6).into())
+                    .foreground(rgb(0xBFDBFE).into())
+                    .hover(rgba(0x3B82F638).into())
+                    .active(rgba(0x3B82F648).into()),
                 ThemePalette::Nord => ButtonCustomVariant::new(cx)
-                    .color(rgb(0x434C5E).into())
+                    .color(rgb(0x88C0D0).into())
                     .foreground(rgb(0xECEFF4).into())
-                    .border(rgb(0x5E81AC).into())
-                    .hover(rgb(0x4C566A).into())
-                    .active(rgb(0x4C566A).into()),
+                    .hover(rgba(0x88C0D034).into())
+                    .active(rgba(0x88C0D044).into()),
                 ThemePalette::OneDark => ButtonCustomVariant::new(cx)
-                    .color(rgb(0x323844).into())
-                    .foreground(rgb(0xE5E9F0).into())
-                    .border(rgb(0x528BFF).into())
-                    .hover(rgb(0x3A4150).into())
-                    .active(rgb(0x3A4150).into()),
+                    .color(rgb(0x528BFF).into())
+                    .foreground(rgb(0xD7DAE0).into())
+                    .hover(rgba(0x528BFF38).into())
+                    .active(rgba(0x528BFF48).into()),
             }
         }
     }

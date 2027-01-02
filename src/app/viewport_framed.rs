@@ -5,16 +5,16 @@ use crate::config::WorkMode;
 use crate::framing::EntryKind;
 use crate::protocol::{DisplayMode, format_hex_upper, format_text_encoded};
 use crate::theme::{SerialPalette, platform_mono_font};
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{IconName, Sizable, h_flex};
+use gpui_kit::{
     ClipboardItem, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px, rems, uniform_list,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{IconName, Sizable, h_flex};
 use std::ops::Range;
 
 impl SerialWorkspace {
-    pub(super) fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_framed_log_viewport(&mut self, cx: &mut Context<Self>) -> gpui_kit::Div {
         self.rebuild_display_rows_if_needed();
         let p = SerialPalette::from_cx(cx, self.config.palette);
         let t = self.i18n();
@@ -97,7 +97,7 @@ impl SerialWorkspace {
                         } else if is_selected {
                             p.bg_selected
                         } else {
-                            gpui::transparent_black()
+                            gpui_kit::transparent_black()
                         };
 
                         elements.push(
@@ -176,7 +176,7 @@ impl SerialWorkspace {
                     elements
                 }),
             )
-            .track_scroll(self.log_scroll.clone())
+            .track_scroll(&self.log_scroll)
             .size_full(),
         )
     }
@@ -184,7 +184,7 @@ impl SerialWorkspace {
     pub(super) fn render_selected_frame_inspector(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
+    ) -> Option<gpui_kit::Div> {
         if self.config.work_mode == WorkMode::Terminal
             && self.config.display_mode != DisplayMode::Hex
         {

@@ -44,16 +44,17 @@ use crate::theme::{
 };
 use crate::ui_widgets::DisplayRow;
 use crate::updater::UpdateStatus;
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
+use gpui_kit::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
     Styled, Subscription, Task, TextRun, UniformListScrollHandle, Window, div, font, prelude::*,
     px, rems,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{InputEvent, InputState};
-use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel};
-use gpui_component::{IconName, Sizable, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -240,12 +241,12 @@ pub struct SerialWorkspace {
     suppress_tx_change: bool,
     suppress_quick_change: bool,
 
-    // gpui-component InputState Entities
+    // gpui-kit InputState / TextareaState Entities
     pub port_input: Entity<InputState>,
     pub baud_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
     pub search_input: Entity<InputState>,
-    pub tx_input: Entity<InputState>,
+    pub tx_input: Entity<TextareaState>,
     pub periodic_input: Entity<InputState>,
     pub quick_name_input: Entity<InputState>,
     pub quick_payload_input: Entity<InputState>,
@@ -340,7 +341,7 @@ impl SerialWorkspace {
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t.search_placeholder()));
         let tx_input = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .auto_grow(1, 4)
                 .placeholder(tx_placeholder)
         });
@@ -712,7 +713,7 @@ impl Render for SerialWorkspace {
             let run = TextRun {
                 len: 10,
                 font: font(platform_mono_font()),
-                color: gpui::black(),
+                color: gpui_kit::black(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -743,7 +744,7 @@ impl Render for SerialWorkspace {
         if self.pending_focus_terminal {
             self.pending_focus_terminal = false;
             let handle = self.terminal_capture.focus_handle(cx);
-            window.focus(&handle);
+            window.focus(&handle, cx);
             self.terminal_capture.update(cx, |_, cx| cx.notify());
         }
         if self.pending_clear_tx {
@@ -1136,7 +1137,7 @@ impl SerialWorkspace {
                                     .child(uart_summary),
                             ),
                     )
-                    .child(div().w(px(1.)).h(rems(0.75)).bg(p.border))
+                    .child(Separator::vertical().h(rems(0.75)))
                     .child(
                         div()
                             .text_color(status_fg)
@@ -1197,14 +1198,14 @@ impl SerialWorkspace {
                                 cx.notify();
                             })),
                     )
-                    .child(div().w(px(1.)).h(rems(0.75)).bg(p.border))
+                    .child(Separator::vertical().h(rems(0.75)))
                     .child(
                         div()
                             .font_family(platform_mono_font())
                             .text_color(p.text_secondary)
                             .child(self.config.encoding.label()),
                     )
-                    .child(div().w(px(1.)).h(rems(0.75)).bg(p.border))
+                    .child(Separator::vertical().h(rems(0.75)))
                     .child(
                         Button::new("btn-status-appearance")
                             .xsmall()

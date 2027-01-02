@@ -4,7 +4,7 @@ use super::{SelectionPane, SerialWorkspace, TERM_PAD_X, TERM_PAD_Y, TermPos, Ter
 use crate::config::WorkMode;
 use crate::protocol::{DisplayMode, encode_text_with_encoding, format_hex_upper};
 use crate::terminal::{visual_col_to_char_idx, wrap_hex_char_ranges, wrap_tty_char_ranges};
-use gpui::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
+use gpui_kit::{ClipboardItem, Context, Pixels, Point, ScrollStrategy, Window};
 
 impl SerialWorkspace {
     #[inline]
@@ -217,7 +217,7 @@ impl SerialWorkspace {
         if self.config.work_mode == WorkMode::Terminal {
             self.focus_terminal(window, cx);
         } else {
-            window.focus(&self.focus_handle);
+            window.focus(&self.focus_handle, cx);
         }
         cx.notify();
     }

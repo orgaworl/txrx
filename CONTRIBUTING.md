@@ -5,7 +5,7 @@ Thank you for your interest in contributing to `txrx`!
 ## Development Setup
 
 1. Install **Rust 1.88+** (2024 edition) via [rustup](https://rustup.rs).
-2. Install platform system libraries listed in [README.md](README.md#build-dependencies).
+2. Ensure your platform's native desktop build toolchain is available (Xcode Command Line Tools on macOS, MSVC Build Tools on Windows, or standard `libudev`/`xcb`/`wayland`/`fontconfig`/`openssl` dev headers on Linux).
 3. Clone and run locally:
 
 ```sh
