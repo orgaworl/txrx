@@ -61,230 +61,234 @@ pub fn sync_component_theme_and_locale(
     };
     Theme::change(comp_mode, window, cx);
 
-    let theme = Theme::global_mut(cx);
-    theme.shadow = true;
-    theme.radius = px(6.0);
-    theme.radius_lg = px(10.0);
+    // Use `Theme::update` (not raw `Theme::global_mut`) so GPUI Kit 1.2 reconciles
+    // `theme.colors` into `theme.tokens` (`button_primary`, `primary` for Switch, etc.)
+    // and projects them onto `gpui_base::Theme`.
+    Theme::update(cx, |theme| {
+        theme.shadow = true;
+        theme.radius = px(6.0);
+        theme.radius_lg = px(10.0);
 
-    if !is_dark {
-        match palette {
-            // Native GPUI Kit 1.2 shadcn/ui Neutral Light surfaces + refined Indigo-Blue CTA accent
-            ThemePalette::Default => {
-                theme.primary = rgb(0x2563EB).into();
-                theme.primary_hover = rgb(0x1D4ED8).into();
-                theme.primary_active = rgb(0x1E40AF).into();
-                theme.primary_foreground = rgb(0xFFFFFF).into();
-                theme.caret = rgb(0x2563EB).into();
-                theme.ring = rgba(0x2563EB55).into();
-                theme.progress_bar = rgb(0x2563EB).into();
-                theme.drag_border = rgb(0x2563EB).into();
-                theme.selection = rgba(0x2563EB24).into();
+        if !is_dark {
+            match palette {
+                // Native GPUI Kit 1.2 shadcn/ui Neutral Light surfaces + crisp Blue primary accent
+                ThemePalette::Default => {
+                    theme.primary = rgb(0x2563EB).into();
+                    theme.primary_hover = rgb(0x1D4ED8).into();
+                    theme.primary_active = rgb(0x1E40AF).into();
+                    theme.primary_foreground = rgb(0xFFFFFF).into();
+                    theme.caret = rgb(0x2563EB).into();
+                    theme.ring = rgba(0x2563EB55).into();
+                    theme.progress_bar = rgb(0x2563EB).into();
+                    theme.drag_border = rgb(0x2563EB).into();
+                    theme.selection = rgba(0x2563EB24).into();
+                }
+                // Official Nord Snow Storm Light palette (nord6/nord5/nord4 + nord0 ink + nord10 Frost)
+                ThemePalette::Nord => {
+                    theme.background = rgb(0xF8FAFC).into();
+                    theme.foreground = rgb(0x2E3440).into(); // nord0
+                    theme.muted = rgb(0xE8ECF3).into();
+                    theme.muted_foreground = rgb(0x4C566A).into(); // nord3
+                    theme.title_bar = rgb(0xE5E9F0).into(); // nord5
+                    theme.sidebar = rgb(0xEFF2F7).into();
+                    theme.secondary = rgb(0xE5E9F0).into();
+                    theme.secondary_hover = rgb(0xDCE2EC).into();
+                    theme.secondary_active = rgb(0xD8DEE9).into(); // nord4
+                    theme.tab_bar = rgb(0xE5E9F0).into();
+                    theme.tab_bar_segmented = rgb(0xE5E9F0).into();
+                    theme.tab_active = rgb(0xF8FAFC).into();
+                    theme.tab_active_foreground = rgb(0x2E3440).into();
+                    theme.border = rgb(0xD5DCE8).into();
+                    theme.input = rgb(0xC5CEDE).into();
+                    theme.popover = rgb(0xF8FAFC).into();
+                    theme.popover_foreground = rgb(0x2E3440).into();
+                    theme.list_hover = rgb(0xE5E9F0).into();
+
+                    theme.primary = rgb(0x5E81AC).into(); // nord10
+                    theme.primary_hover = rgb(0x4F719B).into();
+                    theme.primary_active = rgb(0x436289).into();
+                    theme.primary_foreground = rgb(0xECEFF4).into();
+                    theme.accent = rgb(0xE2EAF4).into();
+                    theme.accent_foreground = rgb(0x3B597E).into();
+                    theme.ring = rgba(0x5E81AC66).into();
+                    theme.caret = rgb(0x5E81AC).into();
+                    theme.progress_bar = rgb(0x5E81AC).into();
+                    theme.drag_border = rgb(0x5E81AC).into();
+                    theme.switch = rgb(0xC4CDDC).into();
+                    theme.switch_thumb = rgb(0xFFFFFF).into();
+                    theme.selection = rgba(0x5E81AC28).into();
+                    theme.success = rgb(0x5E8C53).into();
+                    theme.warning = rgb(0xC6932E).into();
+                    theme.danger = rgb(0xBF616A).into();
+                    theme.danger_hover = rgb(0xA94F58).into();
+                }
+                // Official Atom / Zed One Light palette (companion daylight theme to One Dark)
+                ThemePalette::OneDark => {
+                    theme.background = rgb(0xFAFAFA).into();
+                    theme.foreground = rgb(0x383A42).into();
+                    theme.muted = rgb(0xECECEF).into();
+                    theme.muted_foreground = rgb(0x696C77).into();
+                    theme.title_bar = rgb(0xEFEFF1).into();
+                    theme.sidebar = rgb(0xF3F3F5).into();
+                    theme.secondary = rgb(0xECECEF).into();
+                    theme.secondary_hover = rgb(0xE4E4E9).into();
+                    theme.secondary_active = rgb(0xDCDCE2).into();
+                    theme.tab_bar = rgb(0xEAEAED).into();
+                    theme.tab_bar_segmented = rgb(0xEAEAED).into();
+                    theme.tab_active = rgb(0xFAFAFA).into();
+                    theme.tab_active_foreground = rgb(0x383A42).into();
+                    theme.border = rgb(0xDCDCE0).into();
+                    theme.input = rgb(0xCCCCD2).into();
+                    theme.popover = rgb(0xFAFAFA).into();
+                    theme.popover_foreground = rgb(0x383A42).into();
+                    theme.list_hover = rgb(0xEAEAEF).into();
+
+                    theme.primary = rgb(0x4078F2).into();
+                    theme.primary_hover = rgb(0x3268DF).into();
+                    theme.primary_active = rgb(0x285AC9).into();
+                    theme.primary_foreground = rgb(0xFFFFFF).into();
+                    theme.accent = rgb(0xE8EFFD).into();
+                    theme.accent_foreground = rgb(0x2C5CC5).into();
+                    theme.ring = rgba(0x4078F266).into();
+                    theme.caret = rgb(0x4078F2).into();
+                    theme.progress_bar = rgb(0x4078F2).into();
+                    theme.drag_border = rgb(0x4078F2).into();
+                    theme.switch = rgb(0xC8C9D0).into();
+                    theme.switch_thumb = rgb(0xFFFFFF).into();
+                    theme.selection = rgba(0x4078F228).into();
+                    theme.success = rgb(0x50A14F).into();
+                    theme.warning = rgb(0xC18401).into();
+                    theme.danger = rgb(0xE45649).into();
+                    theme.danger_hover = rgb(0xCE4336).into();
+                }
             }
-            // Official Nord Snow Storm Light palette (nord6/nord5/nord4 + nord0 ink + nord10 Frost)
-            ThemePalette::Nord => {
-                theme.background = rgb(0xF8FAFC).into();
-                theme.foreground = rgb(0x2E3440).into(); // nord0
-                theme.muted = rgb(0xE8ECF3).into();
-                theme.muted_foreground = rgb(0x4C566A).into(); // nord3
-                theme.title_bar = rgb(0xE5E9F0).into(); // nord5
-                theme.sidebar = rgb(0xEFF2F7).into();
-                theme.secondary = rgb(0xE5E9F0).into();
-                theme.secondary_hover = rgb(0xDCE2EC).into();
-                theme.secondary_active = rgb(0xD8DEE9).into(); // nord4
-                theme.tab_bar = rgb(0xE5E9F0).into();
-                theme.tab_bar_segmented = rgb(0xE5E9F0).into();
-                theme.tab_active = rgb(0xF8FAFC).into();
-                theme.tab_active_foreground = rgb(0x2E3440).into();
-                theme.border = rgb(0xD5DCE8).into();
-                theme.input = rgb(0xC5CEDE).into();
-                theme.popover = rgb(0xF8FAFC).into();
-                theme.popover_foreground = rgb(0x2E3440).into();
-                theme.list_hover = rgb(0xE5E9F0).into();
+        } else {
+            match palette {
+                // Native GPUI Kit 1.2 shadcn/ui Neutral Dark surfaces + crisp Blue primary accent
+                ThemePalette::Default => {
+                    theme.primary = rgb(0x3B82F6).into();
+                    theme.primary_hover = rgb(0x60A5FA).into();
+                    theme.primary_active = rgb(0x2563EB).into();
+                    theme.primary_foreground = rgb(0xFFFFFF).into();
+                    theme.caret = rgb(0x60A5FA).into();
+                    theme.ring = rgba(0x3B82F666).into();
+                    theme.progress_bar = rgb(0x3B82F6).into();
+                    theme.drag_border = rgb(0x60A5FA).into();
+                    theme.selection = rgba(0x3B82F633).into();
+                }
+                // Official Arctic Nord palette (Polar Night + Snow Storm + Frost + Aurora)
+                ThemePalette::Nord => {
+                    theme.background = rgb(0x2E3440).into(); // nord0
+                    theme.foreground = rgb(0xECEFF4).into(); // nord6
+                    theme.muted = rgb(0x3B4252).into(); // nord1
+                    theme.muted_foreground = rgb(0x9AA5B8).into();
+                    theme.title_bar = rgb(0x272C36).into();
+                    theme.sidebar = rgb(0x323946).into();
+                    theme.secondary = rgb(0x3B4252).into(); // nord1
+                    theme.secondary_hover = rgb(0x434C5E).into(); // nord2
+                    theme.secondary_active = rgb(0x4C566A).into(); // nord3
+                    theme.tab_bar = rgb(0x3B4252).into();
+                    theme.tab_bar_segmented = rgb(0x3B4252).into();
+                    theme.tab_active = rgb(0x2E3440).into();
+                    theme.tab_active_foreground = rgb(0xECEFF4).into();
+                    theme.border = rgb(0x434C5E).into(); // nord2
+                    theme.input = rgb(0x4C566A).into(); // nord3
+                    theme.popover = rgb(0x3B4252).into();
+                    theme.popover_foreground = rgb(0xECEFF4).into();
+                    theme.list_hover = rgb(0x434C5E).into();
 
-                theme.primary = rgb(0x5E81AC).into(); // nord10
-                theme.primary_hover = rgb(0x4F719B).into();
-                theme.primary_active = rgb(0x436289).into();
-                theme.primary_foreground = rgb(0xECEFF4).into();
-                theme.accent = rgb(0xE2EAF4).into();
-                theme.accent_foreground = rgb(0x3B597E).into();
-                theme.ring = rgba(0x5E81AC66).into();
-                theme.caret = rgb(0x5E81AC).into();
-                theme.progress_bar = rgb(0x5E81AC).into();
-                theme.drag_border = rgb(0x5E81AC).into();
-                theme.switch = rgb(0xC4CDDC).into();
-                theme.switch_thumb = rgb(0xFFFFFF).into();
-                theme.selection = rgba(0x5E81AC28).into();
-                theme.success = rgb(0x5E8C53).into();
-                theme.warning = rgb(0xC6932E).into();
-                theme.danger = rgb(0xBF616A).into();
-                theme.danger_hover = rgb(0xA94F58).into();
-            }
-            // Official Atom / Zed One Light palette (companion daylight theme to One Dark)
-            ThemePalette::OneDark => {
-                theme.background = rgb(0xFAFAFA).into();
-                theme.foreground = rgb(0x383A42).into();
-                theme.muted = rgb(0xECECEF).into();
-                theme.muted_foreground = rgb(0x696C77).into();
-                theme.title_bar = rgb(0xEFEFF1).into();
-                theme.sidebar = rgb(0xF3F3F5).into();
-                theme.secondary = rgb(0xECECEF).into();
-                theme.secondary_hover = rgb(0xE4E4E9).into();
-                theme.secondary_active = rgb(0xDCDCE2).into();
-                theme.tab_bar = rgb(0xEAEAED).into();
-                theme.tab_bar_segmented = rgb(0xEAEAED).into();
-                theme.tab_active = rgb(0xFAFAFA).into();
-                theme.tab_active_foreground = rgb(0x383A42).into();
-                theme.border = rgb(0xDCDCE0).into();
-                theme.input = rgb(0xCCCCD2).into();
-                theme.popover = rgb(0xFAFAFA).into();
-                theme.popover_foreground = rgb(0x383A42).into();
-                theme.list_hover = rgb(0xEAEAEF).into();
+                    // Nord Frost Steel Blue (`nord10`) + Frost Cyan (`nord8`) highlights
+                    theme.primary = rgb(0x5E81AC).into(); // nord10
+                    theme.primary_hover = rgb(0x6D91BD).into();
+                    theme.primary_active = rgb(0x4F719B).into();
+                    theme.primary_foreground = rgb(0xECEFF4).into();
+                    theme.accent = rgb(0x434C5E).into();
+                    theme.accent_foreground = rgb(0x88C0D0).into(); // nord8
+                    theme.ring = rgba(0x88C0D088).into();
+                    theme.caret = rgb(0x88C0D0).into();
+                    theme.progress_bar = rgb(0x88C0D0).into();
+                    theme.drag_border = rgb(0x88C0D0).into();
+                    theme.switch = rgb(0x4C566A).into();
+                    theme.switch_thumb = rgb(0xECEFF4).into();
+                    theme.selection = rgba(0x88C0D038).into();
+                    theme.success = rgb(0xA3BE8C).into(); // nord14
+                    theme.warning = rgb(0xEBCB8B).into(); // nord13
+                    theme.danger = rgb(0xBF616A).into(); // nord11
+                    theme.danger_hover = rgb(0xCC6D76).into();
+                }
+                // Official Atom / Zed One Dark Pro palette
+                ThemePalette::OneDark => {
+                    theme.background = rgb(0x282C34).into();
+                    theme.foreground = rgb(0xD7DAE0).into();
+                    theme.muted = rgb(0x21252B).into();
+                    theme.muted_foreground = rgb(0x848B98).into();
+                    theme.title_bar = rgb(0x1E2227).into();
+                    theme.sidebar = rgb(0x21252B).into();
+                    theme.secondary = rgb(0x2C313C).into();
+                    theme.secondary_hover = rgb(0x323844).into();
+                    theme.secondary_active = rgb(0x3B4150).into();
+                    theme.tab_bar = rgb(0x21252B).into();
+                    theme.tab_bar_segmented = rgb(0x1E2227).into();
+                    theme.tab_active = rgb(0x282C34).into();
+                    theme.tab_active_foreground = rgb(0xFFFFFF).into();
+                    theme.border = rgb(0x363C48).into();
+                    theme.input = rgb(0x3E4451).into();
+                    theme.popover = rgb(0x21252B).into();
+                    theme.popover_foreground = rgb(0xD7DAE0).into();
+                    theme.list_hover = rgb(0x2C313C).into();
 
-                theme.primary = rgb(0x4078F2).into();
-                theme.primary_hover = rgb(0x3268DF).into();
-                theme.primary_active = rgb(0x285AC9).into();
-                theme.primary_foreground = rgb(0xFFFFFF).into();
-                theme.accent = rgb(0xE8EFFD).into();
-                theme.accent_foreground = rgb(0x2C5CC5).into();
-                theme.ring = rgba(0x4078F266).into();
-                theme.caret = rgb(0x4078F2).into();
-                theme.progress_bar = rgb(0x4078F2).into();
-                theme.drag_border = rgb(0x4078F2).into();
-                theme.switch = rgb(0xC8C9D0).into();
-                theme.switch_thumb = rgb(0xFFFFFF).into();
-                theme.selection = rgba(0x4078F228).into();
-                theme.success = rgb(0x50A14F).into();
-                theme.warning = rgb(0xC18401).into();
-                theme.danger = rgb(0xE45649).into();
-                theme.danger_hover = rgb(0xCE4336).into();
+                    // One Dark Accent Blue (`#528BFF`) + Sky Blue (`#61AFEF`)
+                    theme.primary = rgb(0x528BFF).into();
+                    theme.primary_hover = rgb(0x6197FF).into();
+                    theme.primary_active = rgb(0x3D77EE).into();
+                    theme.primary_foreground = rgb(0xFFFFFF).into();
+                    theme.accent = rgb(0x2C313C).into();
+                    theme.accent_foreground = rgb(0x61AFEF).into();
+                    theme.ring = rgba(0x61AFEF80).into();
+                    theme.caret = rgb(0x61AFEF).into();
+                    theme.progress_bar = rgb(0x528BFF).into();
+                    theme.drag_border = rgb(0x61AFEF).into();
+                    theme.switch = rgb(0x3E4451).into();
+                    theme.switch_thumb = rgb(0xECEFF4).into();
+                    theme.selection = rgba(0x528BFF38).into();
+                    theme.success = rgb(0x98C379).into();
+                    theme.warning = rgb(0xE5C07B).into();
+                    theme.danger = rgb(0xE06C75).into();
+                    theme.danger_hover = rgb(0xE87A82).into();
+                }
             }
         }
-    } else {
-        match palette {
-            // Native GPUI Kit 1.2 shadcn/ui Neutral Dark surfaces + refined Blue CTA accent
-            ThemePalette::Default => {
-                theme.primary = rgb(0x3B82F6).into();
-                theme.primary_hover = rgb(0x60A5FA).into();
-                theme.primary_active = rgb(0x2563EB).into();
-                theme.primary_foreground = rgb(0xFFFFFF).into();
-                theme.caret = rgb(0x60A5FA).into();
-                theme.ring = rgba(0x3B82F666).into();
-                theme.progress_bar = rgb(0x3B82F6).into();
-                theme.drag_border = rgb(0x60A5FA).into();
-                theme.selection = rgba(0x3B82F633).into();
-            }
-            // Official Arctic Nord palette (Polar Night + Snow Storm + Frost + Aurora)
-            ThemePalette::Nord => {
-                theme.background = rgb(0x2E3440).into(); // nord0
-                theme.foreground = rgb(0xECEFF4).into(); // nord6
-                theme.muted = rgb(0x3B4252).into(); // nord1
-                theme.muted_foreground = rgb(0x9AA5B8).into();
-                theme.title_bar = rgb(0x272C36).into();
-                theme.sidebar = rgb(0x323946).into();
-                theme.secondary = rgb(0x3B4252).into(); // nord1
-                theme.secondary_hover = rgb(0x434C5E).into(); // nord2
-                theme.secondary_active = rgb(0x4C566A).into(); // nord3
-                theme.tab_bar = rgb(0x3B4252).into();
-                theme.tab_bar_segmented = rgb(0x3B4252).into();
-                theme.tab_active = rgb(0x2E3440).into();
-                theme.tab_active_foreground = rgb(0xECEFF4).into();
-                theme.border = rgb(0x434C5E).into(); // nord2
-                theme.input = rgb(0x4C566A).into(); // nord3
-                theme.popover = rgb(0x3B4252).into();
-                theme.popover_foreground = rgb(0xECEFF4).into();
-                theme.list_hover = rgb(0x434C5E).into();
 
-                // Nord Frost Steel Blue (`nord10`) + Frost Cyan (`nord8`) highlights
-                theme.primary = rgb(0x5E81AC).into(); // nord10
-                theme.primary_hover = rgb(0x6D91BD).into();
-                theme.primary_active = rgb(0x4F719B).into();
-                theme.primary_foreground = rgb(0xECEFF4).into();
-                theme.accent = rgb(0x434C5E).into();
-                theme.accent_foreground = rgb(0x88C0D0).into(); // nord8
-                theme.ring = rgba(0x88C0D088).into();
-                theme.caret = rgb(0x88C0D0).into();
-                theme.progress_bar = rgb(0x88C0D0).into();
-                theme.drag_border = rgb(0x88C0D0).into();
-                theme.switch = rgb(0x4C566A).into();
-                theme.switch_thumb = rgb(0xECEFF4).into();
-                theme.selection = rgba(0x88C0D038).into();
-                theme.success = rgb(0xA3BE8C).into(); // nord14
-                theme.warning = rgb(0xEBCB8B).into(); // nord13
-                theme.danger = rgb(0xBF616A).into(); // nord11
-                theme.danger_hover = rgb(0xCC6D76).into();
-            }
-            // Official Atom / Zed One Dark Pro palette
-            ThemePalette::OneDark => {
-                theme.background = rgb(0x282C34).into();
-                theme.foreground = rgb(0xD7DAE0).into();
-                theme.muted = rgb(0x21252B).into();
-                theme.muted_foreground = rgb(0x848B98).into();
-                theme.title_bar = rgb(0x1E2227).into();
-                theme.sidebar = rgb(0x21252B).into();
-                theme.secondary = rgb(0x2C313C).into();
-                theme.secondary_hover = rgb(0x323844).into();
-                theme.secondary_active = rgb(0x3B4150).into();
-                theme.tab_bar = rgb(0x21252B).into();
-                theme.tab_bar_segmented = rgb(0x1E2227).into();
-                theme.tab_active = rgb(0x282C34).into();
-                theme.tab_active_foreground = rgb(0xFFFFFF).into();
-                theme.border = rgb(0x363C48).into();
-                theme.input = rgb(0x3E4451).into();
-                theme.popover = rgb(0x21252B).into();
-                theme.popover_foreground = rgb(0xD7DAE0).into();
-                theme.list_hover = rgb(0x2C313C).into();
-
-                // One Dark Accent Blue (`#528BFF`) + Sky Blue (`#61AFEF`)
-                theme.primary = rgb(0x528BFF).into();
-                theme.primary_hover = rgb(0x6197FF).into();
-                theme.primary_active = rgb(0x3D77EE).into();
-                theme.primary_foreground = rgb(0xFFFFFF).into();
-                theme.accent = rgb(0x2C313C).into();
-                theme.accent_foreground = rgb(0x61AFEF).into();
-                theme.ring = rgba(0x61AFEF80).into();
-                theme.caret = rgb(0x61AFEF).into();
-                theme.progress_bar = rgb(0x528BFF).into();
-                theme.drag_border = rgb(0x61AFEF).into();
-                theme.switch = rgb(0x3E4451).into();
-                theme.switch_thumb = rgb(0xECEFF4).into();
-                theme.selection = rgba(0x528BFF38).into();
-                theme.success = rgb(0x98C379).into();
-                theme.warning = rgb(0xE5C07B).into();
-                theme.danger = rgb(0xE06C75).into();
-                theme.danger_hover = rgb(0xE87A82).into();
-            }
+        // Propagate primary CTA colors into GPUI Kit 1.2 button tokens while keeping
+        // native shadcn neutral surfaces intact for ThemePalette::Default.
+        theme.button_primary = theme.primary;
+        theme.button_primary_hover = theme.primary_hover;
+        theme.button_primary_active = theme.primary_active;
+        theme.button_primary_foreground = theme.primary_foreground;
+        if palette != ThemePalette::Default {
+            theme.button_secondary = theme.secondary;
+            theme.button_secondary_hover = theme.secondary_hover;
+            theme.button_secondary_active = theme.secondary_active;
+            theme.button_secondary_foreground = theme.foreground;
+            theme.button_danger = theme.danger;
+            theme.button_danger_hover = theme.danger_hover;
+            theme.button_danger_active = theme.danger_hover;
+            theme.button_danger_foreground = rgb(0xFFFFFF).into();
+            theme.button_warning = theme.warning;
+            theme.button_warning_hover = theme.warning.opacity(0.9);
+            theme.button_warning_active = theme.warning.opacity(0.82);
+            theme.button_success = theme.success;
+            theme.button_success_hover = theme.success.opacity(0.9);
+            theme.button_success_active = theme.success.opacity(0.82);
+            theme.tab_foreground = theme.muted_foreground;
+            theme.sidebar_border = theme.border;
+            theme.sidebar_foreground = theme.foreground;
+            theme.group_box = theme.muted;
+            theme.group_box_foreground = theme.foreground;
+            theme.status_bar = theme.title_bar;
+            theme.status_bar_border = theme.border;
         }
-    }
-
-    // Propagate primary CTA colors into GPUI Kit 1.2 button tokens while keeping
-    // native shadcn neutral surfaces intact for ThemePalette::Default.
-    theme.button_primary = theme.primary;
-    theme.button_primary_hover = theme.primary_hover;
-    theme.button_primary_active = theme.primary_active;
-    theme.button_primary_foreground = theme.primary_foreground;
-    if palette != ThemePalette::Default {
-        theme.button_secondary = theme.secondary;
-        theme.button_secondary_hover = theme.secondary_hover;
-        theme.button_secondary_active = theme.secondary_active;
-        theme.button_secondary_foreground = theme.foreground;
-        theme.button_danger = theme.danger;
-        theme.button_danger_hover = theme.danger_hover;
-        theme.button_danger_active = theme.danger_hover;
-        theme.button_danger_foreground = rgb(0xFFFFFF).into();
-        theme.button_warning = theme.warning;
-        theme.button_warning_hover = theme.warning.opacity(0.9);
-        theme.button_warning_active = theme.warning.opacity(0.82);
-        theme.button_success = theme.success;
-        theme.button_success_hover = theme.success.opacity(0.9);
-        theme.button_success_active = theme.success.opacity(0.82);
-        theme.tab_foreground = theme.muted_foreground;
-        theme.sidebar_border = theme.border;
-        theme.sidebar_foreground = theme.foreground;
-        theme.group_box = theme.muted;
-        theme.group_box_foreground = theme.foreground;
-        theme.status_bar = theme.title_bar;
-        theme.status_bar_border = theme.border;
-    }
+    });
 }
 
 /// Baseline visual multiplier that maps user-facing `100%` UI scale to a comfortable
@@ -300,11 +304,12 @@ pub fn effective_ui_scale(scale_percent: u16) -> f32 {
 /// Applies global UI scaling (`80%`–`150%`) to GPUI's root `rem` unit and `gpui-kit` theme metrics.
 pub fn apply_ui_scale(scale_percent: u16, window: Option<&mut Window>, cx: &mut App) {
     let scale = effective_ui_scale(scale_percent);
-    let theme = Theme::global_mut(cx);
-    theme.font_size = px(16.0 * scale);
-    theme.mono_font_size = px(13.0 * scale);
-    theme.radius = px(6.0 * scale);
-    theme.radius_lg = px(10.0 * scale);
+    Theme::update(cx, |theme| {
+        theme.font_size = px(16.0 * scale);
+        theme.mono_font_size = px(13.0 * scale);
+        theme.radius = px(6.0 * scale);
+        theme.radius_lg = px(10.0 * scale);
+    });
     if let Some(window) = window {
         window.set_rem_size(px(16.0 * scale));
         window.refresh();

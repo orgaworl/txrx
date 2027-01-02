@@ -24,13 +24,23 @@ impl SerialWorkspace {
         let row_count = self.display_rows.len();
 
         if row_count == 0 {
-            let hint = if !self.filter_query.is_empty() {
-                t.empty_no_match()
-            } else if self.connection.is_open() {
-                t.empty_online_direct()
-            } else {
-                t.empty_offline()
-            };
+            let mut header = EmptyHeader::new()
+                .media(
+                    EmptyMedia::new()
+                        .with_variant(EmptyMediaVariant::Icon)
+                        .child(Icon::new(IconName::SquareTerminal).text_color(p.primary)),
+                )
+                .title(EmptyTitle::new().child(if !self.filter_query.is_empty() {
+                    t.empty_no_match()
+                } else if self.connection.is_open() {
+                    t.empty_online_direct()
+                } else {
+                    t.empty_state_title()
+                }));
+            if !self.filter_query.is_empty() {
+                header =
+                    header.description(EmptyDescription::new().child(self.filter_query.clone()));
+            }
 
             return div()
                 .flex_1()
@@ -40,21 +50,7 @@ impl SerialWorkspace {
                 .items_center()
                 .justify_center()
                 .bg(p.bg_app)
-                .child(
-                    Empty::new().header(
-                        EmptyHeader::new()
-                            .media(
-                                EmptyMedia::new()
-                                    .with_variant(EmptyMediaVariant::Icon)
-                                    .child(
-                                        Icon::new(IconName::SquareTerminal)
-                                            .text_color(p.text_muted),
-                                    ),
-                            )
-                            .title(EmptyTitle::new().child(t.mode_direct()))
-                            .description(EmptyDescription::new().child(hint)),
-                    ),
-                );
+                .child(Empty::new().header(header));
         }
 
         let show_ts = self.config.show_timestamps;

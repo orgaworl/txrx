@@ -430,14 +430,9 @@ impl Render for TabWorkbench {
             _ => None,
         };
 
-        tab_bar = tab_bar.suffix(
-            h_flex()
-                .flex_1()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .px_1()
-                .child(
+        tab_bar = tab_bar
+            .last_empty_space(
+                h_flex().items_center().pl_1().child(
                     Button::new("btn-new-tab")
                         .debug_selector(|| "btn-new-tab".to_string())
                         .xsmall()
@@ -448,8 +443,11 @@ impl Render for TabWorkbench {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.add_tab(window, cx);
                         })),
-                )
-                .when_some(update_pill, |el, (badge_text, badge_color)| {
+                ),
+            )
+            .suffix(h_flex().items_center().px_1().when_some(
+                update_pill,
+                |el, (badge_text, badge_color)| {
                     el.child(
                         div()
                             .id("btn-tab-update-badge")
@@ -478,8 +476,8 @@ impl Render for TabWorkbench {
                                 .child(badge_text),
                             ),
                     )
-                }),
-        );
+                },
+            ));
 
         let tab_strip = div()
             .id("workbench-tab-bar-wrap")

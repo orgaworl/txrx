@@ -1101,8 +1101,8 @@ impl SerialWorkspace {
             .strip_prefix("/dev/cu.")
             .or_else(|| self.config.serial.port_name.strip_prefix("/dev/tty."))
             .or_else(|| self.config.serial.port_name.strip_prefix("/dev/"))
-            .unwrap_or(&self.config.serial.port_name);
-        let uart_summary = format!("{short_port} · {}", self.config.serial.summary_badge());
+            .unwrap_or(&self.config.serial.port_name)
+            .to_string();
         let has_undo_preset = self.last_deleted_preset.is_some();
 
         div()
@@ -1124,7 +1124,7 @@ impl SerialWorkspace {
                                 div()
                                     .font_family(platform_mono_font())
                                     .text_color(p.text_primary)
-                                    .child(uart_summary),
+                                    .child(short_port),
                             ),
                     )
                     .left(Separator::vertical().h(rems(0.75)))

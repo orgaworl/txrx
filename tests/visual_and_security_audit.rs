@@ -921,16 +921,27 @@ async fn terminal_live_typing_gbk_encoding_manual_periodic_and_save_log_workflow
         "Terminal must auto-scroll to latest bottom output when new lines arrive"
     );
 
-    // Verify keyword Search Bar opens via shortcut (FocusFilterInput), finds matches, steps, and closes!
+    // Verify floating top-right keyword Search Bar opens via shortcut (FocusFilterInput),
+    // floats over the viewport without shifting it downward, finds matches, steps, and closes!
+    let vp_before_search = vcx.debug_bounds("terminal-viewport").unwrap();
     ws.update_in(&mut vcx, |w, window, cx| {
         window.focus(&w.focus_handle, cx);
     });
     vcx.dispatch_action(FocusFilterInput);
     vcx.run_until_parked();
     assert!(ws.read_with(&vcx, |w, _| w.show_search_bar));
+    let search_b = vcx
+        .debug_bounds("log-search-bar")
+        .expect("Floating search bar must appear on Cmd/Ctrl+F");
+    let vp_during_search = vcx.debug_bounds("terminal-viewport").unwrap();
     assert!(
-        vcx.debug_bounds("log-search-bar").is_some(),
-        "Search bar must appear on Cmd/Ctrl+F"
+        (vp_during_search.top() - vp_before_search.top()).abs() <= px(1.0),
+        "Floating search bar must overlay viewport without pushing it down: before={vp_before_search:?}, during={vp_during_search:?}"
+    );
+    assert!(
+        search_b.right() >= vp_during_search.right() - px(24.0)
+            && search_b.left() > vp_during_search.left() + px(120.0),
+        "Floating search bar must anchor cleanly to top-right corner of viewport: search={search_b:?}, vp={vp_during_search:?}"
     );
     ws.update_in(&mut vcx, |w, window, cx| {
         w.search_input
@@ -1624,11 +1635,27 @@ async fn commercial_ux_proportions_collapsible_sidebars_status_bar_scrollbar_and
     });
     vcx.run_until_parked();
 
-    // 3. Verify guided Empty State "Try Virtual Loopback" CTA connects cleanly
-    let loopback_cta = vcx
-        .debug_bounds("btn-empty-loopback")
-        .expect("Empty state Try Virtual Loopback button");
-    vcx.simulate_click(loopback_cta.center(), Modifiers::none());
+    // 3. Verify Default Light theme primary tokens are genuinely Blue (never black!)
+    //    and connect Virtual Loopback cleanly via the sidebar.
+    ws.read_with(&vcx, |_, cx| {
+        use gpui_kit::component::ActiveTheme;
+        let btn_primary: gpui_kit::Hsla = cx.theme().tokens.button_primary.into();
+        let sw_primary: gpui_kit::Hsla = cx.theme().tokens.primary.into();
+        assert!(
+            btn_primary.s > 0.5 && btn_primary.h > 0.55 && btn_primary.h < 0.72,
+            "Default Light primary button token must be crisp blue, not black: {btn_primary:?}"
+        );
+        assert!(
+            sw_primary.s > 0.5 && sw_primary.h > 0.55 && sw_primary.h < 0.72,
+            "Default Light switch primary token must be crisp blue, not black: {sw_primary:?}"
+        );
+    });
+    ws.update_in(&mut vcx, |w, window, cx| {
+        w.set_port_name(txrx::serial::VIRTUAL_LOOPBACK_PORT, window, cx);
+    });
+    vcx.run_until_parked();
+    let connect_btn = vcx.debug_bounds("btn-open-close").unwrap();
+    vcx.simulate_click(connect_btn.center(), Modifiers::none());
     for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();

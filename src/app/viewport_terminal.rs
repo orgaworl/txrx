@@ -3,19 +3,15 @@
 use super::{
     ClearTerminal, FocusFilterInput, HScrollDrag, SelectionPane, SerialWorkspace, TERM_PAD_X,
     TERM_PAD_Y, TermPos, TerminalContextMenu, TerminalSelection, ToggleLeftPanel, ToggleRightPanel,
-    VScrollDrag, format_keystroke_display,
+    VScrollDrag,
 };
 use crate::config::WorkMode;
 use crate::protocol::DisplayMode;
-use crate::serial::VIRTUAL_LOOPBACK_PORT;
 use crate::terminal::{ByteOrigin, TerminalMatch};
 use crate::theme::{SerialPalette, platform_mono_font};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{
-    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
-};
+use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::separator::Separator;
@@ -300,10 +296,18 @@ impl SerialWorkspace {
                             ),
                     ),
             )
-            // 1b. Optional Keyword Search Bar (opened via Cmd/Ctrl+F or Search button)
-            .children(search_bar)
-            // 2. Center Upper Area: Terminal Serial Data Viewport
-            .child(viewport)
+            // 2. Center Upper Area: Terminal Serial Data Viewport + Floating Top-Right Search Overlay
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(viewport)
+                    .children(search_bar),
+            )
             // 3. Optional Frame Inspector Strip (when a frame is clicked in Framed/HEX mode)
             .when_some(inspector, |el, insp| el.child(insp))
             // 4. Center Lower Area: Manual Input & Send Panel (with Add-to-Presets button/shortcut)
@@ -327,18 +331,22 @@ impl SerialWorkspace {
         h_flex()
             .id("log-search-bar")
             .debug_selector(|| "log-search-bar".to_string())
-            .h(rems(2.0))
-            .px_2p5()
-            .gap_1p5()
+            .absolute()
+            .top_2()
+            .right_3()
+            .h(rems(2.15))
+            .px_2()
+            .gap_1()
             .items_center()
-            .bg(p.bg_panel)
-            .border_b_1()
+            .rounded(px(8.))
+            .bg(p.bg_app)
+            .border_1()
             .border_color(p.border)
+            .shadow_md()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(rems(18.))
+                    .w(rems(13.5))
                     .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                         if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
                             cx.stop_propagation();
@@ -369,7 +377,7 @@ impl SerialWorkspace {
                     .xsmall()
                     .compact()
                     .when(self.search_case_sensitive, |b| b.custom(soft))
-                    .when(!self.search_case_sensitive, |b| b.outline())
+                    .when(!self.search_case_sensitive, |b| b.ghost())
                     .icon(IconName::CaseSensitive)
                     .tooltip(t.tip_search_case())
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -385,6 +393,7 @@ impl SerialWorkspace {
             .when(!badge.is_empty(), |el| {
                 el.child(
                     div()
+                        .px_1()
                         .font_family(platform_mono_font())
                         .text_size(rems(0.68))
                         .text_color(if total == 0 {
@@ -400,7 +409,7 @@ impl SerialWorkspace {
                     .debug_selector(|| "btn-search-prev".to_string())
                     .xsmall()
                     .compact()
-                    .outline()
+                    .ghost()
                     .disabled(total == 0)
                     .tooltip(t.tip_search_prev())
                     .icon(IconName::ChevronUp)
@@ -413,7 +422,7 @@ impl SerialWorkspace {
                     .debug_selector(|| "btn-search-next".to_string())
                     .xsmall()
                     .compact()
-                    .outline()
+                    .ghost()
                     .disabled(total == 0)
                     .tooltip(t.tip_search_next())
                     .icon(IconName::ChevronDown)
@@ -473,24 +482,6 @@ impl SerialWorkspace {
         };
 
         if self.terminal_screen.is_empty() && !self.connection.is_open() {
-            let kb = &self.config.keybindings;
-            let k_conn = format_keystroke_display(&kb.toggle_connection);
-            let k_find = format_keystroke_display(&kb.find_in_log);
-            let k_clear = format_keystroke_display(&kb.clear_terminal);
-            let k_set = format_keystroke_display(&kb.open_settings);
-            let hint_chip = |key: String, label: &'static str| {
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .child(Kbd::label(key).outline())
-                    .child(
-                        div()
-                            .text_size(rems(0.64))
-                            .text_color(p.text_muted)
-                            .child(label),
-                    )
-            };
-
             return div()
                 .id("terminal-viewport")
                 .debug_selector(|| "terminal-viewport".to_string())
@@ -512,67 +503,17 @@ impl SerialWorkspace {
                 )
                 .child(self.terminal_capture.clone())
                 .child(
-                    Empty::new()
-                        .max_w(rems(28.))
-                        .header(
-                            EmptyHeader::new()
-                                .media(
-                                    EmptyMedia::new()
-                                        .with_variant(EmptyMediaVariant::Icon)
-                                        .child(
-                                            Icon::new(IconName::SquareTerminal)
-                                                .text_color(p.primary),
-                                        ),
-                                )
-                                .title(EmptyTitle::new().child(t.empty_state_title()))
-                                .description(EmptyDescription::new().child(header_hint)),
-                        )
-                        .content(
-                            EmptyContent::new()
-                                .gap_3()
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            Button::new("btn-empty-open")
-                                                .debug_selector(|| "btn-empty-open".to_string())
-                                                .small()
-                                                .primary()
-                                                .icon(IconName::Play)
-                                                .label(t.open())
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.connect_port(cx);
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new("btn-empty-loopback")
-                                                .debug_selector(|| "btn-empty-loopback".to_string())
-                                                .small()
-                                                .outline()
-                                                .label(t.try_loopback())
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.set_port_name(
-                                                        VIRTUAL_LOOPBACK_PORT,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                    this.connect_port(cx);
-                                                })),
-                                        ),
-                                )
-                                .child(Separator::horizontal())
-                                .child(
-                                    h_flex()
-                                        .flex_wrap()
-                                        .justify_center()
-                                        .gap_2p5()
-                                        .child(hint_chip(k_conn, t.short_connect()))
-                                        .child(hint_chip(k_find, t.short_search()))
-                                        .child(hint_chip(k_clear, t.clear()))
-                                        .child(hint_chip(k_set, t.settings_title())),
-                                ),
-                        ),
+                    Empty::new().header(
+                        EmptyHeader::new()
+                            .media(
+                                EmptyMedia::new()
+                                    .with_variant(EmptyMediaVariant::Icon)
+                                    .child(
+                                        Icon::new(IconName::SquareTerminal).text_color(p.primary),
+                                    ),
+                            )
+                            .title(EmptyTitle::new().child(t.empty_state_title())),
+                    ),
                 );
         }
 
