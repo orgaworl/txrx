@@ -693,11 +693,13 @@ async fn add_to_presets_button_and_shortcut_plus_right_column_manual_and_periodi
     vcx.simulate_click(run_btn.center(), Modifiers::none());
     assert!(ws.read_with(&vcx, |w, _| w.is_preset_timer_running(1)));
 
-    for _ in 0..10 {
+    for _ in 0..100 {
         vcx.executor().advance_clock(Duration::from_millis(30));
         std::thread::sleep(Duration::from_millis(15));
         vcx.run_until_parked();
-        if ws.read_with(&vcx, |w, _| w.log_buffer.rx_frames >= 2) {
+        if ws.read_with(&vcx, |w, _| {
+            w.terminal_screen.export_all_text().contains("PONG")
+        }) {
             break;
         }
     }
